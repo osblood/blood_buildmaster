@@ -5,7 +5,7 @@ namespace buildmaster
 pub struct Stopped { pub text: str }
 
 /// The build that is made here now, and the folder with its checkouts.
-pub struct Job { pub sid: str, pub work: str }
+pub struct Job { pub sid: str, pub work: str, pub book: bool }
 
 priv const LIMIT_NS: u64 = 5_400_000_000_000
 /// Git asks for a name and a password; the token is on no command line and in no file.
@@ -66,6 +66,11 @@ pub fn said(folder: str, words: Vec<str>) -> str needs { std.sys.Process } {
     if out is .Some(o) { o.stdout.trim().clone() } else { "" }
 }
 
+/// A setting of this Hero, or "". A service does not have `lab` in its PATH everywhere.
+pub fn setting(home: str, key: str) -> str needs { std.sys.Process } {
+    said("/", ["sh", "-c", "PATH=\"$$PATH:$$1/.local/bin:$$1/hero/bin\" exec lab secrets get \"$$2\"", "sh", home.clone(), key.clone()])
+}
+
 /// Puts one commit of a repository in `folder`, with nothing else in it, and gives the commit.
 /// `whole`: with its history, for a repository of which others ask an older commit.
 pub fn checkout(job: Job, repo: str, git_ref: str, whole: bool) -> str needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
@@ -113,6 +118,6 @@ test "what goes to git is a name and no option or way out" {
 }
 
 test "a build sees no token of ours" {
-    let p = Places { data: "/d", home: "/h", user: "u", router: rpcbin.Peer { service: "", path: "", session: [] }, trial_hero: "" }
+    let p = Places { data: "/d", home: "/h", user: "u", router: rpcbin.Peer { service: "", path: "", session: [] }, trial_hero: "", build_image: "", is_root: false }
     for e in plain_env(p, "/w") { assert !e.contains("TOKEN=") && !(e.starts_with("PATH=") && (e.contains("/hero/bin") || e.contains(".local/bin"))) }
 }

@@ -10,6 +10,9 @@ pub struct Places {
     pub router: rpcbin.Peer,
     /// The Hero whose hero_system_sal runs trials: its router key, or "".
     pub trial_hero: str,
+    /// The image that builds run in, or "": then they run here as our own user.
+    pub build_image: str,
+    pub is_root: bool,
 }
 
 pub fn Places.folder_of(p: Places, build_sid: str) -> str { "${p.data}/builds/$build_sid" }
@@ -37,6 +40,16 @@ pub fn is_one_of(s: str, all: [str]) -> bool {
     false
 }
 
+/// This machine, in place of the key of a router: a router does not call itself by its key.
+pub const LOCAL: str = "local"
+pub const SAL: str = "hero_system_sal"
+
+/// Where the checkouts for builds are. For containers that is the disk for builds, which has a size of its own.
+pub fn Places.work_of(p: Places, books: bool) -> str {
+    let sub = if books { "books" } else { "programs" }
+    if p.build_image.is_empty() { "${p.data}/work/$sub" } else { "${p.home}/hero/build/$NAME/$sub" }
+}
+
 pub fn is_hero(key: str) -> bool { key.len() == 64 && std.enc.is_lower_hex(key) }
 
 /// Where the router puts a service of another Hero.
@@ -44,8 +57,12 @@ priv fn far(router: str, hero: str, service: str) -> str { router.replace("/loca
 
 /// A session at `service` of another Hero. The router there decides first whether we may call at all.
 pub fn open_at(hero: str, service: str) -> rpcbin.Peer needs { Home, std.sys.Net } fails { rpcbin.Fault } {
-    if !is_hero(hero) { fail store.refused("`$hero` is not the key of a router") }
     let router = Home.places().router
+    if hero == LOCAL {
+        let opened = provide { rpcbin.Sessions.Remote(router) } { rpcbin.Sessions.session_open_local(rpcbin.LocalSession { r#service: service.clone() })? }
+        return rpcbin.Peer { r#service: service.clone(), path: router.path.replace("/local/hero_router/", "/local/$service/"), session: opened.rpc_session.bytes }
+    }
+    if !is_hero(hero) { fail store.refused("`$hero` is not the key of a router, and not `$LOCAL`") }
     let ask = rpcbin.LocalSession { r#service: NAME, hero: .Some(hero.clone()), clients: [rpcbin.ClientVersion { r#service: service.clone(), commit: rpcbin.Bin { bytes: [] } }] }
     let opened = provide { rpcbin.Sessions.Remote(router) } { rpcbin.Sessions.session_open_local(ask)? }
     rpcbin.Peer { r#service: service.clone(), path: far(router.path, hero, service), session: opened.rpc_session.bytes }
@@ -55,7 +72,7 @@ pub fn close_at(peer: rpcbin.Peer) needs { Home, std.sys.Net } {
     let _ = provide { rpcbin.Sessions.Remote(Home.places().router) } { rpcbin.Sessions.session_close(rpcbin.Bin { bytes: peer.session.clone() }) ?? false }
 }
 
-pub fn late(service: str, hero: str) -> rpcbin.Fault { rpcbin.Fault { status: 8, code: -32058, text: "$service at ${hero[0..8]} did not answer in time" } }
+pub fn late(service: str, hero: str) -> rpcbin.Fault { rpcbin.Fault { status: 8, code: -32058, text: "$service at ${if hero.len() > 8 { hero[0..8].clone() } else { hero.clone() }} did not answer in time" } }
 
 /// Whether the other side gave no answer at all, which is not the same as an answer that says no.
 pub fn is_down(f: rpcbin.Fault) -> bool { f.status == 8 || f.status == 9 }

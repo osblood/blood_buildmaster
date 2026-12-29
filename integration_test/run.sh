@@ -26,11 +26,22 @@ echo "- one that does not exist"
 s=$(start blood_code/test_not_there); sids+=("$s")
 [ "$(code log "$s")" = 1 ] && [ "$(state "$s")" = failed ] || fail "$s did not fail"
 
-echo "- cancel"
+# With an image, builds run in containers: then look at one from inside.
+image=$(lab secrets get BLOOD_BUILDMASTER_BUILD_IMAGE 2>/dev/null || true)
+box() { docker ps -a --format '{{.Names}}' | grep -x "blood_buildmaster_build_$1" || true; }
+echo "- cancel${image:+, in a container}"
 s=$(start "$BLOOD"); sids+=("$s")
 for _ in $(seq 100); do [ "$(state "$s")" = running ] && break; sleep 0.1; done
+if [ -n "$image" ]; then
+    for _ in $(seq 300); do [ -n "$(box "$s")" ] && docker exec "blood_buildmaster_build_$s" true 2>/dev/null && break; sleep 0.1; done
+    in_box() { docker exec "blood_buildmaster_build_$s" sh -c "$1" 2>/dev/null; }
+    [ "$(in_box 'id -u')" = 10001 ] || fail "a build is not the user without rights"
+    in_box "ls '$HOME/hero' || ls /root || ls /var/run/docker.sock || env | grep TOKEN" && fail "a build sees more than it should"
+    in_box 'rm -f /log || ln -sf /etc/passwd /log' && fail "a build can put something else in the place of its log"
+fi
 "$bin" cancel "$s" >/dev/null
 [ "$(state "$s")" = cancelled ] || fail "$s was not cancelled"
+[ -z "$image" ] || [ -z "$(box "$s")" ] || fail "the container of $s is still there"
 
 echo "- a stop in the middle, and Blood"
 s=$(start "$BLOOD"); sids+=("$s"); blood=$s
@@ -41,7 +52,8 @@ sleep 1
 [ "$(code --status)" = 3 ] || fail "--status of a stopped service is not 3"
 "$bin" --start >/dev/null
 [ "$(code log "$s")" = 0 ] || fail "$s: $("$bin" show "$s")"
-"$bin" show "$s" | grep -q "${BLOOD#*/}  linux-x86_64" || fail "$s left no program"
+program=$("$bin" show "$s" | awk '$2 == "linux-x86_64" {print $1; exit}')
+[ -n "$program" ] || fail "$s left no program"
 
 echo "- a book"
 s=$(start "${BOOK% *}" --path "${BOOK#* }"); sids+=("$s")
@@ -57,7 +69,7 @@ else echo "- Rust: SKIPPED, no builder answers"; fi
 
 if [ -n "$(lab secrets get BLOOD_BUILDMASTER_TRIAL_HERO 2>/dev/null || true)" ]; then
     echo "- a trial in a container"
-    "$bin" try "$blood" "/build/${BLOOD#*/} --info" >/dev/null || fail "the trial of $blood"
+    "$bin" try "$blood" "/build/$program --info" >/dev/null || fail "the trial of $blood"
     [ "$(code try "$blood" 'exit 7')" = 1 ] || fail "a trial that fails is not 1"
 else echo "- a trial: SKIPPED, BLOOD_BUILDMASTER_TRIAL_HERO is not set"; fi
 echo "all good"

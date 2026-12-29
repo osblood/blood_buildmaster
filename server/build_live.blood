@@ -73,7 +73,7 @@ pub layer BuildApi.Live: BuildApi needs { buildmaster.Home, rpcbin.Caller, sql.D
         x.state = .Cancelled
         x.ended_at = .Some(buildmaster.now())
         if !buildmaster.moved(x)? { return false }
-        if b.builder == "local" { buildmaster.stop_group(build_sid) }
+        if b.builder == "local" { let _ = buildmaster.stop_here(build_sid) }
         else if !b.builder_job.is_empty() {
             for m in store.having<buildmaster.builders.Builder>([store.word_cell("name", b.builder)])? { buildmaster.take_back_or_say(m, b.builder_job) }
         }

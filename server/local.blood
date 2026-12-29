@@ -48,6 +48,9 @@ priv fn is_program(path: str) -> bool needs { std.sys.Fs } {
 /// Keeps one file with the build.
 priv fn keep(job: Job, from: str, name: str, platform: str) -> buildmaster.build.BuiltFile needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
     let to = Home.places().files_of(job.sid)
+    // A link would bring a file from elsewhere on this machine to whoever may read builds.
+    let real = std.sys.Fs.resolve(from) ?? ""
+    if !real.starts_with("${std.sys.Fs.resolve(job.work) ?? job.work}/") { fail Stopped { text: "$name is not in the work folder" } }
     try {
         std.sys.Fs.make_dir_all(to)?
         let _ = std.sys.Fs.copy_file_with(from, "$to/$name", std.sys.CopyOptions {})?
@@ -58,7 +61,7 @@ priv fn keep(job: Job, from: str, name: str, platform: str) -> buildmaster.build
     } catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" }, Stopped { text } => fail Stopped { text } }
 }
 
-priv fn blood(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
+priv fn blood(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
     let folder = "${job.work}/${name_of(b.repo)}"
     // The Makefile of a Blood repository looks for these beside it.
     if b.repo != LIB { let _ = checkout(job, LIB, "development", true)? }
@@ -70,15 +73,15 @@ priv fn blood(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.Bui
     // The libraries it was pushed with, not those of today.
     if exists("$folder/lib.rev") { words.push("LIB_REV=pinned") }
     if b.level == .Test {
-        if !has_target(text, "test") { step(job, folder, ["blood", "test"])?; return [] }
-        step(job, folder, make(if has_target(text, "check") { "check" } else { "test" }, words))?
+        if !has_target(text, "test") { run_step(job, folder, ["blood", "test"])?; return [] }
+        run_step(job, folder, make(if has_target(text, "check") { "check" } else { "test" }, words))?
         return []
     }
-    if has_target(text, "release") { step(job, folder, make("release", words))? }
-    else if has_target(text, "build") { step(job, folder, make("build", words))? }
+    if has_target(text, "release") { run_step(job, folder, make("release", words))? }
+    else if has_target(text, "build") { run_step(job, folder, make("build", words))? }
     else { fail Stopped { text: "its Makefile has no target `release` or `build`" } }
     // Its windows, when it has them.
-    for t in ["app", "windows"] { if has_target(text, t) { step(job, folder, make(t, words))? } }
+    for t in ["app", "windows"] { if has_target(text, t) { run_step(job, folder, make(t, words))? } }
     let names = programs_in(folder)
     if names.is_empty() { fail Stopped { text: "make left no program in target/" } }
     let files: Vec<buildmaster.build.BuiltFile> = []
@@ -92,16 +95,16 @@ priv fn make(target: str, words: Vec<str>) -> Vec<str> {
     out
 }
 
-priv fn book(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
+priv fn book(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
     let folder = "${job.work}/${name_of(b.repo)}/${b.path}"
     if !exists(folder) { fail Stopped { text: "${b.repo} has no folder ${b.path}" } }
-    if b.level == .Test { step(job, folder, ["${Home.places().home}/hero/bin/hdocs", "check", folder.clone()])?; return [] }
+    if b.level == .Test { run_step(job, folder, ["${Home.places().home}/hero/bin/hdocs", "check", folder.clone()])?; return [] }
     let made = "${job.work}/made"
     try {
         if std.sys.Fs.exists(made)? { std.sys.Fs.remove_tree(made)? }
         std.sys.Fs.make_dir_all(made)?
     } catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" } }
-    step(job, folder, ["${Home.places().home}/hero/bin/hdocs", "build", folder.clone(), "--format", "ebook,pdf", "--out", made.clone(), "--output-name", "book", "--no-publish", "--keep-source"])?
+    run_step(job, folder, ["${Home.places().home}/hero/bin/hdocs", "build", folder.clone(), "--format", "ebook,pdf", "--out", made.clone(), "--output-name", "book", "--no-publish", "--keep-source"])?
     [keep(job, "$made/book-ebook.html", "book.html", "any")?, keep(job, "$made/book.pdf", "book.pdf", "any")?]
 }
 
@@ -144,10 +147,10 @@ priv fn told_to_stop(stopping: std.sync.Atomic<bool>) -> bool needs { std.tasks.
     false
 }
 
-priv fn one(b: buildmaster.build.Build, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
+priv fn one(b: buildmaster.build.Build, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
     let sid = b.sid ?? ""
     let p = Home.places()
-    let job = Job { sid: sid.clone(), work: "${p.data}/work/${if b.kind == .Book { "books" } else { "programs" }}" }
+    let job = Job { sid: sid.clone(), work: p.work_of(b.kind == .Book), book: b.kind == .Book }
     let x = b.clone()
     x.state = .Running
     x.builder = "local"
@@ -156,6 +159,8 @@ priv fn one(b: buildmaster.build.Build, stopping: std.sync.Atomic<bool>) needs {
     if !moved(x)? { return }
     let out: Result<Vec<buildmaster.build.BuiltFile>, str> = try {
         std.sys.Fs.make_dir_all(p.folder_of(sid))?
+        // Our git never runs in what an earlier build could write.
+        if !p.build_image.is_empty() { step(job, "/", ["rm", "-rf", "--one-file-system", "--", job.work.clone()])? }
         x.commit = checkout(job, b.repo, if b.commit.is_empty() { b.git_ref } else { b.commit }, false)?
         if x.kind == .Auto { x.kind = kind_of("${job.work}/${name_of(b.repo)}")? }
         if !moved(x)? { return }
@@ -214,10 +219,10 @@ pub fn gone(sid: str) needs { Home, sql.Db, store.Place, std.sys.Fs } fails { rp
 }
 
 /// After a stop in the middle: what ran here begins again. What runs on a builder goes on there.
-pub fn recover() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { rpcbin.Fault } {
+pub fn recover() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
     for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")])? {
         if b.builder != "local" { continue }
-        stop_group(b.sid ?? "")
+        let _ = stop_here(b.sid ?? "")
         let x = b.clone()
         x.state = .Queued
         x.builder = ""
@@ -227,7 +232,7 @@ pub fn recover() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, s
 }
 
 /// The worker for this machine that makes the books, or the one for all others, until it is told to stop.
-pub fn work_here(books: bool, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn work_here(books: bool, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
     while (try std.tasks.sleep(std.time.millis(300))) is .Ok(_) {
         try { if next(books)? is .Some(b) { one(b, stopping)? } } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a build here: $text") }
     }

@@ -1,7 +1,6 @@
 /// The methods of `trial`, and the worker that runs them: in a container at hero_system_sal, on this machine.
 namespace buildmaster.trial
 
-priv const SAL: str = "hero_system_sal"
 priv const LIMIT_S: i64 = 900
 priv const OUTPUT: u64 = 65_536
 
@@ -34,7 +33,7 @@ pub fn spec_of(t: Trial) -> sal.ContainerSpec {
 }
 
 /// Waits for what the SAL does: it answers at once, and works on.
-priv fn finished(op: str) needs { sal.OpCalls, std.tasks.Tasks } fails { rpcbin.Fault } {
+pub fn finished(op: str) needs { sal.OpCalls, std.tasks.Tasks } fails { rpcbin.Fault } {
     loop {
         let o = sal.OpCalls.op_get(op)?
         match o.state {
@@ -48,7 +47,7 @@ priv fn finished(op: str) needs { sal.OpCalls, std.tasks.Tasks } fails { rpcbin.
 
 priv const STOPPED: str = "told to stop"
 
-priv fn exec(name: str, words: Vec<str>, env: Map<str, str>, ms: u64) -> sal.ContainerExecResult needs { sal.ContainerCalls, sal.OpCalls, std.tasks.Tasks } fails { rpcbin.Fault } {
+pub fn exec(name: str, words: Vec<str>, env: Map<str, str>, ms: u64) -> sal.ContainerExecResult needs { sal.ContainerCalls, sal.OpCalls, std.tasks.Tasks } fails { rpcbin.Fault } {
     // With a title: else the whole command is one.
     let op = sal.OpOptions { title: .Some("$name: exec"), wait_ms: .Some(5000) }
     let r = sal.ContainerCalls.container_exec(sal.ContainerExecReq { id: name.clone(), cmd: words.clone(), env: .Some(env.clone()), timeout_ms: .Some(ms), op: .Some(op) })?
@@ -94,7 +93,7 @@ priv fn run(t: Trial, name: str) -> sal.ContainerExecResult needs { buildmaster.
     let b = store.get<buildmaster.build.Build>(t.build_sid)?
     let folder = buildmaster.Home.places().files_of(t.build_sid)
     try { with_timeout(std.time.millis(LIMIT_S * 1000)) {
-        let at = buildmaster.open_at(t.hero, SAL)?
+        let at = buildmaster.open_at(t.hero, buildmaster.SAL)?
         defer { buildmaster.close_at(at) }
         provide { sal.ContainerCalls.Remote(at), sal.OpCalls.Remote(at) } {
             // The image may have to be fetched first.
@@ -106,18 +105,23 @@ priv fn run(t: Trial, name: str) -> sal.ContainerExecResult needs { buildmaster.
     } } catch { std.tasks.Timeout => fail rpcbin.Fault { status: 8, code: -32058, text: "not ready after ${LIMIT_S / 60} minutes" }, rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
 }
 
+/// Removes a container of ours, when there is one of that name.
+pub fn remove_one(name: str) needs { sal.ContainerCalls } fails { rpcbin.Fault } {
+    let all = sal.ContainerCalls.container_list(sal.ContainerListReq { all: true })?
+    let there = false
+    for c in all { if c.name == name { there = true } }
+    if there { let _ = sal.ContainerCalls.container_remove(sal.ContainerRemoveReq { id: name.clone(), force: true, volumes: true })? }
+}
+
 /// Removes its container, when there is one.
 priv fn clear(t: Trial, name: str) needs { buildmaster.Home, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
     try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
-        let at = buildmaster.open_at(t.hero, SAL)?
+        let at = buildmaster.open_at(t.hero, buildmaster.SAL)?
         defer { buildmaster.close_at(at) }
         provide { sal.ContainerCalls.Remote(at) } {
-            let all = sal.ContainerCalls.container_list(sal.ContainerListReq { all: true })?
-            let there = false
-            for c in all { if c.name == name { there = true } }
-            if there { let _ = sal.ContainerCalls.container_remove(sal.ContainerRemoveReq { id: name.clone(), force: true, volumes: true })? }
+            remove_one(name)?
         }
-    } } catch { std.tasks.Timeout => fail buildmaster.late(SAL, t.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(buildmaster.SAL, t.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
 }
 
 /// The end of what it said.

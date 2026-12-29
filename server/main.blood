@@ -78,9 +78,9 @@ priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
 }
 
 /// Ends the program that a build runs here, and the next one if it just began that, until its worker has stopped.
-priv fn stop_all(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+priv fn stop_all(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } {
     while std.sync.Atomic.load(stopping, .Acquire) {
-        for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")]) ?? [] { if b.builder == "local" { stop_group(b.sid ?? "") } }
+        for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")]) ?? [] { if b.builder == "local" { let _ = stop_here(b.sid ?? "") } }
         std.tasks.sleep(std.time.millis(100)) ?? ()
     }
 }
@@ -124,7 +124,7 @@ priv fn serve(about: command_line.About) -> u8
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
     let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
-    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: said("/", ["lab", "secrets", "get", "BLOOD_BUILDMASTER_TRIAL_HERO"]) }
+    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0" }
     try {
         std.sys.Fs.make_dir_all("$folder/builds")?
         provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0), Home.At(places) } {

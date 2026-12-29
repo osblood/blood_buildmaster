@@ -1,0 +1,99 @@
+/// Builds in a container: what a repository runs sees its work folder and its log, and nothing else of this machine.
+/// The container is new for each step, and gone before we look at what it made.
+namespace buildmaster
+
+/// The work folder, as a build in a container sees it.
+priv const INSIDE: str = "/work"
+/// The user of the image, see container/Dockerfile.
+priv const OWNER: str = "10001:10001"
+priv const LIMIT_MS: i64 = 5_400_000
+
+pub fn build_container(build_sid: str) -> str { "blood_buildmaster_build_$build_sid" }
+
+/// Our path as the container knows it.
+pub fn seen_as(p: Places, work: str, word: str) -> str { word.replace(work, INSIDE).replace("${p.home}/hero/bin/hdocs", "/usr/local/bin/hdocs") }
+
+/// The log is mounted by itself, so that a build can write in it and cannot put a link in its place.
+pub fn box_of(p: Places, job: Job) -> sal.ContainerSpec {
+    let mounts: Vec<sal.Mount> = [sal.Mount { source: job.work.clone(), target: INSIDE }, sal.Mount { source: p.log_of(job.sid), target: "/log" }]
+    if job.book { mounts.push(sal.Mount { source: "${p.home}/hero/bin/hdocs", target: "/usr/local/bin/hdocs", read_only: true }) }
+    sal.ContainerSpec {
+        name: .Some(build_container(job.sid)),
+        image: p.build_image.clone(),
+        cmd: .Some(["sleep", "${LIMIT_MS / 1000 + 600}"]),
+        mounts: .Some(mounts),
+        init: .Some(true),
+        auto_remove: true,
+        memory_bytes: .Some(12_884_901_888),
+        cpus: .Some(8.0),
+        pull: .Some(false),
+        start: true,
+    }
+}
+
+/// One program of a build: in a container when there is an image for it, else here.
+pub fn run_step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
+    let p = Home.places()
+    if p.build_image.is_empty() {
+        if p.is_root { fail Stopped { text: "as root a build runs only in a container: set BLOOD_BUILDMASTER_BUILD_IMAGE (make image)" } }
+        step(job, folder, words)?
+        return
+    }
+    let name = build_container(job.sid)
+    let line: Vec<str> = [seen_as(p, job.work, w) for w in words]
+    step(job, job.work, ["chown", "-hR", OWNER, "--", job.work.clone(), p.log_of(job.sid)])?
+    let r = try {
+        with_timeout(std.time.millis(LIMIT_MS + 120_000)) {
+            let at = open_at(LOCAL, SAL)?
+            defer { close_at(at) }
+            provide { sal.ContainerCalls.Remote(at), sal.OpCalls.Remote(at) } {
+                buildmaster.trial.remove_one(name)?
+                let made = sal.ContainerCalls.container_run(sal.ContainerRunReq { spec: box_of(p, job) })?
+                buildmaster.trial.finished(made.op_id)?
+                let all: Vec<str> = ["sh", "-c", "cd \"$$1\" && shift && echo \"+ $$*\" >> /log && exec \"$$@\" >> /log 2>&1 < /dev/null", "sh", seen_as(p, job.work, folder)]
+                for w in line { all.push(w.clone()) }
+                let r = buildmaster.trial.exec(name, all, box_env(), LIMIT_MS.to_u64())?
+                // Always gone before we go on, and also after a failure (`stop_here`): nothing may still write in the work folder.
+                buildmaster.trial.remove_one(name)?
+                r
+            }
+        }
+    } catch {
+        std.tasks.Timeout => fail Stopped { text: "${words[0]} was not ready after ${LIMIT_MS / 60_000} minutes${left(job.sid)}" },
+        rpcbin.Fault { text, .. } => fail Stopped { text: "in the container: $text${left(job.sid)}" },
+    }
+    if !r.success { fail Stopped { text: "`${std.text.join(line, " ")}` ended with ${r.exit_code}" } }
+}
+
+/// Ends the container after a failure, and says so when that did not work.
+priv fn left(build_sid: str) -> str needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } { if stop_here(build_sid) { "" } else { "; ${build_container(build_sid)} may still run" } }
+
+/// What a build in a container gets from us: no setting, no token, and no way to ask for one.
+priv const BOX_ENV: [(str, str); 7] = [("HOME", "/home/build"), ("USER", "build"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PATH_CODE", INSIDE), ("GIT_TERMINAL_PROMPT", "0"), ("PATH", "/home/build/.local/blood:/usr/local/bin:/usr/bin:/bin")]
+
+priv fn box_env() -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for x in BOX_ENV { let _ = out.insert(x.0.clone(), x.1.clone()) }
+    out
+}
+
+/// Ends what runs here for this build, in a container or not. False: its container may still be there; it ends by itself.
+pub fn stop_here(build_sid: str) -> bool needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } {
+    stop_group(build_sid)
+    if Home.places().build_image.is_empty() { return true }
+    try { with_timeout(std.time.millis(PATIENCE_MS)) {
+        let at = open_at(LOCAL, SAL)?
+        defer { close_at(at) }
+        provide { sal.ContainerCalls.Remote(at) } { buildmaster.trial.remove_one(build_container(build_sid))? }
+        true
+    } } catch { std.tasks.Timeout => false, rpcbin.Fault { .. } => false }
+}
+
+test "a build in a container has no rights here, and sees its work folder, its log and no more" {
+    let p = Places { data: "/d", home: "/h", user: "u", router: rpcbin.Peer { service: "", path: "", session: [] }, trial_hero: "", build_image: "x", is_root: true }
+    let s = box_of(p, Job { sid: "0101", work: "/h/w", book: false })
+    assert !s.privileged && s.cap_add is .None && s.devices is .None && s.network is .None && s.auto_remove
+    assert [m.source.clone() for m in s.mounts ?? []] == ["/h/w", "/d/builds/0101/log"].to_vec()
+    assert seen_as(p, "/h/w", "OSCHEMA_REPO=/h/w/blood_oschema") == "OSCHEMA_REPO=/work/blood_oschema"
+    for x in BOX_ENV { assert !x.0.contains("TOKEN") && !x.0.contains("CREDENTIAL") && !x.1.contains("/hero/bin") }
+}
