@@ -1,0 +1,115 @@
+/// The programs that a build runs on this machine: git, make, hdocs.
+namespace buildmaster
+
+/// A build that ended before its end. `text` is for the one who asked.
+pub struct Stopped { pub text: str }
+
+/// The build that is made here now, and the folder with its checkouts.
+pub struct Job { pub sid: str, pub work: str }
+
+priv const LIMIT_NS: u64 = 5_400_000_000_000
+/// Git asks for a name and a password; the token is on no command line and in no file.
+priv const LOGIN: str = "!f() { echo username=x; echo \"password=$$(lab secrets get FORGE_TOKEN)\"; }; f"
+
+/// What a build gets from us: none of our settings, and no token. Git asks for that when it needs one.
+priv fn plain_env(p: Places, work: str) -> Vec<str> {
+    [
+        "HOME=${p.home}", "USER=${p.user}", "LANG=C.UTF-8", "TERM=dumb", "PATH_CODE=$work",
+        "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=", "GIT_CONFIG_KEY_1=credential.helper", "GIT_CONFIG_VALUE_1=$LOGIN",
+        "PATH=${p.home}/.local/blood:${p.home}/hero/bin:${p.home}/.local/bin:${p.home}/.cargo/bin:/usr/local/bin:/usr/bin:/bin",
+    ]
+}
+
+/// Runs one program with its output in the log of the build. It is a group of its own, so that [[stop_group]] ends all of it.
+pub fn step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    let p = Home.places()
+    let c = std.sys.command("setsid")
+    c.args = ["--wait", "sh", "-c", "echo $$$$ > \"$$1\"; l=$$2; shift 2; echo \"+ $$*\" >> \"$$l\"; exec \"$$@\" >> \"$$l\" 2>&1 < /dev/null", "sh", "${p.folder_of(job.sid)}/pid", p.log_of(job.sid)]
+    for w in words { c.args.push(w.clone()) }
+    c.cwd = folder.clone()
+    c.env = .Some(plain_env(p, job.work))
+    c.timeout_ns = LIMIT_NS
+    let out = std.sys.Process.run_status(c) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "${words[0]} does not start: $kind" } }
+    std.sys.Fs.remove("${p.folder_of(job.sid)}/pid") ?? ()
+    if out.timed_out { stop_group(job.sid); fail Stopped { text: "${words[0]} was not ready after ${LIMIT_NS / 60_000_000_000} minutes" } }
+    match out.status {
+        .Code(0) => (),
+        .Code(n) => fail Stopped { text: "`${std.text.join(words, " ")}` ended with $n" },
+        .Signal(n) => fail Stopped { text: "`${words[0]}` was stopped by signal $n" },
+        _ => fail Stopped { text: "`${words[0]}` ended, and nobody knows how" },
+    }
+}
+
+/// Ends what runs for this build.
+pub fn stop_group(build_sid: str) needs { Home, std.sys.Process, std.sys.Fs } {
+    let file = "${Home.places().folder_of(build_sid)}/pid"
+    let text = std.sys.Fs.read_text(file) ?? ""
+    let pid: Option<u64> = try std.num.parse_u64(text.trim())
+    let .Some(n) = pid else { return }
+    if n < 2 { return }
+    let c = std.sys.command("kill")
+    c.args = ["-KILL", "--", "-$n"]
+    c.timeout_ns = 5_000_000_000
+    // One that is gone already is what we want too.
+    std.sys.Process.run_status(c) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.remove(file) ?? ()
+}
+
+/// What a program says on its first line, or "".
+pub fn said(folder: str, words: Vec<str>) -> str needs { std.sys.Process } {
+    let c = std.sys.command(words[0])
+    c.args = [words[i].clone() for i in 1..words.len()]
+    c.cwd = folder.clone()
+    c.timeout_ns = 120_000_000_000
+    let out: Option<std.sys.Output> = try std.sys.Process.run(c)
+    if out is .Some(o) { o.stdout.trim().clone() } else { "" }
+}
+
+/// Puts one commit of a repository in `folder`, with nothing else in it, and gives the commit.
+/// `whole`: with its history, for a repository of which others ask an older commit.
+pub fn checkout(job: Job, repo: str, git_ref: str, whole: bool) -> str needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    let folder = "${job.work}/${name_of(repo)}"
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$folder: $kind" } }
+    let url = "https://forge.ourworld.tf/$repo.git"
+    step(job, folder, ["git", "init", "-q"])?
+    let fetch: Vec<str> = ["git", "fetch", "-q", "--no-tags"]
+    if !whole { fetch.push("--depth=1") }
+    fetch.push(url)
+    fetch.push(git_ref.clone())
+    step(job, folder, fetch) catch { Stopped { text } => fail Stopped { text: if text.ends_with(" 128") { "the Forge gives no $repo at $git_ref: it is not there, or we may not read it" } else { text } } }
+    step(job, folder, ["git", "checkout", "-q", "--force", "--detach", "FETCH_HEAD"])?
+    step(job, folder, ["git", "clean", "-ffdxq"])?
+    let commit = said(folder, ["git", "rev-parse", "HEAD"])
+    if commit.len() != 40 { fail Stopped { text: "$repo has no commit for $git_ref" } }
+    commit
+}
+
+/// `owner/name`: the name.
+pub fn name_of(repo: str) -> str { let parts = repo.split("/"); parts[parts.len() - 1].clone() }
+
+priv fn plain(s: str, more: str) -> bool {
+    if s.is_empty() || s.len() > 200 || s.starts_with("-") || s.starts_with("/") || s.starts_with(".") || s.contains("..") { return false }
+    for b in std.bytes.of_str(s) {
+        let known = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.'
+        if !known && !std.bytes.of_str(more).contains(b) { return false }
+    }
+    true
+}
+
+/// These go to git and into a path.
+pub fn is_repo(s: str) -> bool { let parts = s.split("/"); parts.len() == 2 && plain(parts[0], "") && plain(parts[1], "") }
+pub fn is_ref(s: str) -> bool { plain(s, "/") && !s.ends_with("/") }
+pub fn is_path(s: str) -> bool { plain(s, "/ ") && !s.contains("//") }
+
+test "what goes to git is a name and no option or way out" {
+    assert is_repo("blood_code/blood_lib") && is_repo("a/b.c")
+    for s in ["", "a", "a/b/c", "../b", "a/..", "-a/b", "a/b;c", "a /b"] { assert !is_repo(s) }
+    assert is_ref("development") && is_ref("feature/x-1")
+    for s in ["", "--upload-pack=x", "a..b", "a b", "a/", "/a"] { assert !is_ref(s) }
+    assert is_path("docs/my book") && !is_path("/etc") && !is_path("docs/../..")
+}
+
+test "a build sees no token of ours" {
+    let p = Places { data: "/d", home: "/h", user: "u", router: rpcbin.Peer { service: "", path: "", session: [] }, trial_hero: "" }
+    for e in plain_env(p, "/w") { assert !e.contains("TOKEN=") }
+}

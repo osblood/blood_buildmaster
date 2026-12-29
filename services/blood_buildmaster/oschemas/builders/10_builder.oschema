@@ -1,0 +1,26 @@
+# blood_buildmaster.builders — the machines that build Rust
+
+# Builder [rootobject]
+# Its router must let ours call its builder service.
+Builder = {
+  name:    str @nonblank @index @unique
+  hero:    str @nonblank @index @unique  # 64-hex key of its router
+  service: str = "hero_builder"          # hero_rust_builder=one from before the rename; builder_check finds out
+  enabled: bool = true
+  note?:   str
+}
+
+# What a builder says of itself
+BuilderState = {
+  name:       str
+  answers:    bool
+  error?:     str
+  commit:     str     # of its program
+  platforms:  [str]
+  running:    u32
+  queued:     u32
+  free_slots: u32
+  cpu_cores:  u32
+  free_mb:    u64     # memory
+  disk_mb:    u64     # free
+}

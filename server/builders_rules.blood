@@ -1,0 +1,11 @@
+/// The rules of `builders` that its schema cannot say.
+namespace buildmaster.builders
+
+impl store.Rules for Builder {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x.hero = x.hero.trim().lower()
+        if !buildmaster.is_hero(x.hero) { fail store.refused("hero: the key of its router, 64 hexadecimal digits") }
+        if !command_line.is_name(x.name) || x.name == "local" { fail store.refused("name: small letters, digits and _; `local` is this machine") }
+        if !buildmaster.is_one_of(x.r#service, buildmaster.BUILDER_NAMES) { fail store.refused("service: ${buildmaster.BUILDER_NAMES[0]} or ${buildmaster.BUILDER_NAMES[1]}") }
+    }
+}

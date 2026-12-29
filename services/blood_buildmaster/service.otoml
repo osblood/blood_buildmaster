@@ -1,0 +1,20 @@
+O:
+format      = "hero.service/1"
+name        = "blood_buildmaster"
+title       = "Blood Build Master"
+line        = "Builds Blood programs and books here, and Rust programs on the builders"
+description = "Takes a request for a build and keeps its log and its files. Blood and books are built on this machine, Rust on a builder through hero_router. A finished build can be tried in a fresh container."
+status      = "construction"
+tags        = ["build"]
+
+[[needs]]
+service = "hero_router"
+
+[[programs]]
+name = "blood_buildmaster"
+kind = "daemon"
+dir  = "server"
+line = "The server (--server) and the command line."
+
+[run]
+args = ["--server"]

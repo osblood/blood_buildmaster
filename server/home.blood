@@ -1,0 +1,66 @@
+/// Where things are on this machine, and how other Heroes are called.
+namespace buildmaster
+
+/// A worker may not ask the environment itself.
+pub struct Places {
+    /// `$PATH_VAR/blood_buildmaster`
+    pub data: str,
+    pub home: str,
+    pub user: str,
+    pub router: rpcbin.Peer,
+    /// The Hero whose hero_system_sal runs trials: its router key, or "".
+    pub trial_hero: str,
+}
+
+pub fn Places.folder_of(p: Places, build_sid: str) -> str { "${p.data}/builds/$build_sid" }
+pub fn Places.log_of(p: Places, build_sid: str) -> str { "${p.folder_of(build_sid)}/log" }
+pub fn Places.files_of(p: Places, build_sid: str) -> str { "${p.folder_of(build_sid)}/files" }
+
+pub shareable service Home { fn places() -> Places }
+pub layer Home.At(p: Places): Home { fn places() -> Places { p.clone() } }
+
+pub fn now() -> rpcbin.Time needs { std.sys.Clock } { rpcbin.Time { secs: std.time.wall_ns() / 1_000_000_000 } }
+
+/// Writes a row from a worker. A call that came in over the socket has its transaction already.
+pub fn saved<T: store.Row + store.Rules + store.Obin + std.Clone + std.Storable>(x: T) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { let _ = store.set<T>(x)? } }? } catch {
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        e => fail store.broken(e),
+    }
+}
+
+/// How long one call to another Hero may take.
+pub const PATIENCE_MS: i64 = 20_000
+
+pub fn is_one_of(s: str, all: [str]) -> bool {
+    for x in all { if x == s { return true } }
+    false
+}
+
+pub fn is_hero(key: str) -> bool { key.len() == 64 && std.enc.is_lower_hex(key) }
+
+/// Where the router puts a service of another Hero.
+priv fn far(router: str, hero: str, service: str) -> str { router.replace("/local/hero_router/", "/${hero[0..16]}/$service/") }
+
+/// A session at `service` of another Hero. The router there decides first whether we may call at all.
+pub fn open_at(hero: str, service: str) -> rpcbin.Peer needs { Home, std.sys.Net } fails { rpcbin.Fault } {
+    if !is_hero(hero) { fail store.refused("`$hero` is not the key of a router") }
+    let router = Home.places().router
+    let ask = rpcbin.LocalSession { r#service: NAME, hero: .Some(hero.clone()), clients: [rpcbin.ClientVersion { r#service: service.clone(), commit: rpcbin.Bin { bytes: [] } }] }
+    let opened = provide { rpcbin.Sessions.Remote(router) } { rpcbin.Sessions.session_open_local(ask)? }
+    rpcbin.Peer { r#service: service.clone(), path: far(router.path, hero, service), session: opened.rpc_session.bytes }
+}
+
+pub fn close_at(peer: rpcbin.Peer) needs { Home, std.sys.Net } {
+    let _ = provide { rpcbin.Sessions.Remote(Home.places().router) } { rpcbin.Sessions.session_close(rpcbin.Bin { bytes: peer.session.clone() }) ?? false }
+}
+
+pub fn late(service: str, hero: str) -> rpcbin.Fault { rpcbin.Fault { status: 8, code: -32058, text: "$service at ${hero[0..8]} did not answer in time" } }
+
+/// Whether the other side gave no answer at all, which is not the same as an answer that says no.
+pub fn is_down(f: rpcbin.Fault) -> bool { f.status == 8 || f.status == 9 }
+
+test "a service of another Hero has a folder of its own beside ours" {
+    assert far("/x/sockets/local/hero_router/rpc_bin.sock", "ab12".repeat(16), "hero_builder") == "/x/sockets/ab12ab12ab12ab12/hero_builder/rpc_bin.sock"
+    assert is_hero("ab12".repeat(16)) && !is_hero("ab12") && !is_hero("AB12".repeat(16))
+}

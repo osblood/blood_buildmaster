@@ -1,0 +1,790 @@
+/// The calls to hero_builder that we make. Written by `scripts/clients.py`. Do not edit: it is written again.
+namespace builder
+
+/// source=rustfmt; compile=clippy and the compiler
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum AnalysisLayer {
+    Source,
+    Compile,
+}
+
+/// strict adds clippy::pedantic and clippy::nursery
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum AnalysisPreset {
+    Standard,
+    Strict,
+}
+
+/// What a run of level analysis looks at.
+@derive(rpcbin.Wire, std.Json)
+pub struct AnalysisSpec {
+    /// []=all
+    pub layers: std.Vec<AnalysisLayer> = [],
+    pub preset: AnalysisPreset,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Artifact {
+    pub build_id: str,
+    pub session_id: str,
+    pub repo: str = "",
+    pub name: str = "",
+    /// lab label; "host" if unlabelled
+    pub platform: str = "",
+    /// actual cargo target triple
+    pub triple: std.Option<str> = .None,
+    /// abs path under <ws>/artifacts/<repo>/<build_sid>/
+    pub path: str,
+    pub size_bytes: u64 = 0,
+    pub md5: str = "",
+    /// a web bundle: blake3-192 (48 hex) in build pool; ?=unpublished, or a binary (`packed`)
+    pub drop: std.Option<str> = .None,
+    /// a binary: drop id of its packed (zstd) file, the only one in the pool; size_bytes is the unpacked binary's
+    pub packed: std.Option<str> = .None,
+    pub packed_size: std.Option<u64> = .None,
+    /// Given by the server: empty makes a new row.
+    pub sid: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub created_at: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub updated_at: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Build {
+    pub job_id: str,
+    pub session_id: str,
+    pub project_key: str,
+    pub started_at: rpcbin.Time,
+    pub finished_at: rpcbin.Time,
+    pub success: bool = false,
+    pub exit_code: i32 = 0,
+    /// ms
+    pub duration_ms: u64 = 0,
+    /// warm target dir at start
+    pub cache_hot: bool = false,
+    pub mbx_hits: std.Option<u64> = .None,
+    pub mbx_misses: std.Option<u64> = .None,
+    /// "hero_builder.job.<job_sid>"
+    pub log_source: str = "",
+    pub summary: str = "",
+    pub artifact_ids: std.Vec<str> = [],
+    /// test_submit only
+    pub test_result: std.Option<CargoTestResult> = .None,
+    /// check/test/integration/e2e
+    pub check_result: std.Option<CheckResult> = .None,
+    /// build|test|integration|e2e|check|exact_test; ?=build
+    pub kind: std.Option<str> = .None,
+    /// []=no crate hashes submitted
+    pub verdicts: std.Vec<CrateVerdict> = [],
+    /// published Binary sids
+    pub binary_ids: std.Option<std.Vec<str>> = .None,
+    pub publish_error: std.Option<str> = .None,
+    pub platform_reports: std.Option<std.Vec<PlatformReport>> = .None,
+    /// finished cargo builds only
+    pub report: std.Option<BuildReport> = .None,
+    /// Given by the server: empty makes a new row.
+    pub sid: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub created_at: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub updated_at: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildJob {
+    pub session_id: str,
+    /// dir under <ws>/code/
+    pub repo: str = "",
+    pub kind: JobKind,
+    /// when kind=cargo
+    pub cargo: CargoSpec,
+    /// when kind=dx
+    pub dx: DxSpec,
+    /// test_submit only
+    pub test_spec: std.Option<CargoTestSpec> = .None,
+    /// check_batch_submit only
+    pub check: std.Option<CheckSpec> = .None,
+    /// ?=build
+    pub level: std.Option<Level> = .None,
+    pub batch_id: std.Option<str> = .None,
+    /// the queue reads queued jobs by it
+    pub status: JobStatus,
+    /// 0 while running/done
+    pub queue_position: u32 = 0,
+    /// 0=normal; higher runs sooner
+    pub priority: u32 = 0,
+    /// 0=server default
+    pub timeout_seconds: u32 = 0,
+    /// memory the build needs at its peak (build_repo); admission reserves at least this; ?=the builder's estimate
+    pub memory_mb: std.Option<u64> = .None,
+    /// hero_proc sid; ""=queued
+    pub proc_job_id: str = "",
+    pub submitted_by: str = "",
+    pub source_commit: str = "",
+    pub source_branch: str = "",
+    /// ?=dirty (work build)
+    pub source_dirty: std.Option<bool> = .None,
+    /// unix s
+    pub source_commit_time: std.Option<i64> = .None,
+    /// []=rebuild all
+    pub crates: std.Vec<CrateSpec> = [],
+    /// "owner/repo"
+    pub project_key: std.Option<str> = .None,
+    pub link_repos: std.Option<std.Vec<str>> = .None,
+    pub build_kind: std.Option<BuildKind> = .None,
+    pub source_tree: std.Option<str> = .None,
+    pub deps: std.Option<std.Vec<DepCommit>> = .None,
+    pub crate_keys: std.Option<std.Vec<CrateKey>> = .None,
+    pub publish: std.Option<PublishSpec> = .None,
+    /// ?=unshared
+    pub coalesce_key: std.Option<str> = .None,
+    pub coalesce_note: std.Option<str> = .None,
+    /// ?=synced tree on disk
+    pub git_fetch: std.Option<GitFetch> = .None,
+    /// Given by the server: empty makes a new row.
+    pub sid: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub created_at: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub updated_at: std.Option<str> = .None,
+}
+
+/// work=dirty/unpushed/ephemeral; commit=clean+pushed, kept until binary_remove
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum BuildKind {
+    Work,
+    Commit,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildLogChunk {
+    /// <=1 MiB UTF-8 chunk
+    pub text: str = "",
+    /// next byte offset
+    pub next: u64 = 0,
+    /// terminal & EOF
+    pub done: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildLogReadReq {
+    pub job_id: str,
+    /// bytes; 0=start
+    pub offset: u64 = 0,
+    /// ""|"main" | "integration" | "e2e" | "findings" (level analysis: one JSON finding per line, written when it ends)
+    pub part: std.Option<str> = .None,
+}
+
+/// "" git_url builds already-synced tree in session_name.
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildRepoReq {
+    /// ""=synced tree
+    pub git_url: str = "",
+    /// branch, tag, or 40-hex; ""=development
+    pub git_ref: str = "",
+    /// ""=git_ref (unless commit sha)
+    pub branch: str = "",
+    /// "owner/repo"; ""=from git_url
+    pub project_key: str = "",
+    /// dir under code/; ""=from project_key
+    pub repo: str = "",
+    /// ""="<owner>__<repo>__<git_ref>"
+    pub session_name: str = "",
+    pub cargo: CargoSpec,
+    /// synced tree only (git_url="")
+    pub commit: std.Option<str> = .None,
+    /// unix s; synced tree only
+    pub commit_time: std.Option<i64> = .None,
+    /// ?=dirty; synced tree only
+    pub dirty: std.Option<bool> = .None,
+    pub priority: u32 = 0,
+    /// 0=server default
+    pub timeout_seconds: u32 = 0,
+    /// memory the build needs at its peak, as its repo declares; admission reserves at least this; ?=the builder's estimate
+    pub memory_mb: std.Option<u64> = .None,
+    /// synced tree only (git_url="")
+    pub link_repos: std.Option<std.Vec<str>> = .None,
+    /// git_url only; excludes integration/e2e
+    pub deps: std.Option<std.Vec<DepCommit>> = .None,
+    /// ?=build; only build publishes
+    pub level: std.Option<Level> = .None,
+    /// level analysis only; ?=all layers, standard
+    pub analysis: std.Option<AnalysisSpec> = .None,
+    /// retired; refused if set
+    pub tests: std.Option<RetiredTestRun> = .None,
+    /// ?=true (attach/reuse store within window)
+    pub coalesce: std.Option<bool> = .None,
+    pub requester: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildRepoResp {
+    pub session_id: str,
+    pub session_name: str = "",
+    pub job: BuildJob,
+    pub source: GitSource,
+    /// ?="new" | "queued" | "running" | "store"
+    pub coalesced: std.Option<str> = .None,
+    pub coalesce_note: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildReport {
+    /// none|update_caused|change_caused|ambiguous|infra|linked|unclassified
+    pub class: str = "",
+    pub summary: str = "",
+    /// "commit:<sha>" | "tree:<blake3>"
+    pub code_id: str,
+    pub dirty: bool = false,
+    pub commit: str = "",
+    pub branch: str = "",
+    pub profile: str = "",
+    pub platforms: std.Vec<str> = [],
+    pub toolchain: str = "",
+    pub requester: str = "",
+    pub node: str = "",
+    /// "mbx"
+    pub cache: std.Option<str> = .None,
+    pub locks: std.Vec<LockHash> = [],
+    pub linked: std.Vec<LinkedRepo> = [],
+    /// failures only
+    pub error: std.Option<ErrorSignature> = .None,
+    /// ""=none
+    pub green_build_id: str = "",
+    pub code_changed: bool = false,
+    pub lock_changed: bool = false,
+    /// vs green_build_id
+    pub lock_diff: std.Vec<LockChange> = [],
+    /// "org/repo" moved since green_build_id
+    pub upstream_moved: std.Vec<str> = [],
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BuildResult {
+    pub done: bool = false,
+    pub job: BuildJob,
+    pub build: std.Option<Build> = .None,
+    pub artifacts: std.Vec<Artifact> = [],
+    /// queue wait reason; ?=running/done
+    pub waiting: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CargoSpec {
+    /// "release" | "debug" | custom
+    pub profile: str = "",
+    /// []=host
+    pub platforms: std.Vec<Platform> = [],
+    /// []=workspace
+    pub packages: std.Vec<str> = [],
+    /// []=all
+    pub bins: std.Vec<str> = [],
+    pub features: std.Vec<str> = [],
+    pub no_default_features: bool = false,
+    /// lab build --locked
+    pub locked: bool = false,
+    /// --skip-dioxus-bundle
+    pub skip_dioxus_bundle: std.Option<bool> = .None,
+    /// --force
+    pub force: std.Option<bool> = .None,
+    /// force `cargo update` on repo + all linked components before building (overrides --locked)
+    pub cargo_update: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CargoTestResult {
+    pub test_name: str = "",
+    /// true iff named test ran once with libtest result
+    pub executed: bool = false,
+    pub passed: bool = false,
+    pub detail: str = "",
+}
+
+/// hero_builder.build — shared value types
+@derive(rpcbin.Wire, std.Json)
+pub struct CargoTestSpec {
+    pub package: str = "",
+    /// ""=--lib
+    pub integration_test: str = "",
+    pub test_name: str = "",
+    pub features: std.Vec<str> = [],
+    pub no_default_features: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CheckResult {
+    /// true iff all requested steps passed
+    pub passed: bool = false,
+    pub steps: std.Vec<CheckStep> = [],
+    /// "<crate> -> <repo>"
+    pub patched: std.Vec<str> = [],
+}
+
+/// All requested steps run even on prior failure.
+@derive(rpcbin.Wire, std.Json)
+pub struct CheckSpec {
+    /// cargo fmt --all -- --check
+    pub fmt: bool = false,
+    /// cargo clippy --workspace --all-targets -- -D warnings
+    pub clippy: bool = false,
+    /// cargo test --workspace --no-run
+    pub test_no_run: bool = false,
+    /// unit+doc tests (excl e2e); not with test_no_run
+    pub run_tests: std.Option<bool> = .None,
+    /// hero_repo.toml ui_gates ratchet
+    pub ui_gates: std.Option<bool> = .None,
+    /// the analysis level; alone
+    pub analysis: std.Option<AnalysisSpec> = .None,
+    /// false=re-resolve without lock
+    pub keep_lock: bool = false,
+    /// "org/repo"; server-filled patch list
+    pub patch_repos: std.Vec<str> = [],
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CheckStep {
+    /// versions|fmt|fmt:<dir>|lint_groups|clippy|clippy:<dir>|test|test_build|doc|patch|ui_gates/<base>|<pkg>/<target>|compile|container|services|<e2e_bin>
+    pub name: str = "",
+    pub passed: bool = false,
+    /// -1=unfinished; e2e 2=unprovable
+    pub exit_code: i32 = 0,
+    /// ms
+    pub duration_ms: u64 = 0,
+    /// log byte offset start (build_log_read)
+    pub r#from: u64 = 0,
+    /// log byte offset end (0,0=no output)
+    pub to: u64 = 0,
+    /// failure/skip/ignored-patch detail
+    pub reason: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CrateDep {
+    /// "owner/repo"
+    pub repo: str = "",
+    pub crate_name: str = "",
+    pub code_hash: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CrateKey {
+    pub crate_name: str = "",
+    /// rel: repo root
+    pub path: str,
+    /// git tree id
+    pub tree: str = "",
+    /// blake3-192(tree || workspace inputs)
+    pub key: str,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CrateSpec {
+    pub package: str = "",
+    pub code_hash: str = "",
+    pub deps: std.Vec<CrateDep> = [],
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CrateVerdict {
+    pub package: str = "",
+    /// "skip" | "source_changed" | "deps_changed" | "no_record"
+    pub verdict: str = "",
+    pub reason: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DepCommit {
+    /// "owner/repo"
+    pub repo: str = "",
+    pub branch: str = "",
+    /// 40-hex sha
+    pub commit: str = "",
+    /// on origin/<branch>
+    pub pushed: bool = false,
+    /// mismatch triggers work build
+    pub crates: std.Option<std.Vec<CrateKey>> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DxSpec {
+    /// ""=crate in src/
+    pub package: str = "",
+    /// ""=base-relative
+    pub base_path: str = "",
+    /// ""="web"
+    pub platform: str = "",
+    pub features: std.Vec<str> = [],
+    /// true=rewrite /./assets/ -> assets/
+    pub base_relative: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct ErrorSignature {
+    /// e.g. "E0560"; ""=resolver/link/infra
+    pub code: str = "",
+    pub message: str = "",
+    /// ""=none
+    pub file: str = "",
+    pub line: u32 = 0,
+    pub crate_name: str = "",
+    /// workspace|hero_git|registry|resolver|infra|link|unknown
+    pub origin: str = "",
+    pub hero_dep_suspect: bool = false,
+    /// oom|disk_full|network|timeout|killed|cache_killed|""
+    pub infra_kind: str = "",
+}
+
+/// hero_builder.build — GitFetch + BuildJob
+@derive(rpcbin.Wire, std.Json)
+pub struct GitFetch {
+    pub url: str,
+    /// 40-hex sha
+    pub commit: str = "",
+    /// ""=detached
+    pub branch: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct GitSource {
+    pub url: str,
+    pub git_ref: str = "",
+    pub commit: str = "",
+    /// ""=fetched by sha
+    pub branch: str = "",
+    /// unix s; 0 from build_repo
+    pub commit_time: i64 = 0,
+}
+
+/// script=typed test_submit only; check=check_batch_submit only
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum JobKind {
+    Cargo,
+    Dx,
+    Script,
+    Check,
+}
+
+/// cancelled reachable from queued or running
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum JobStatus {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Timeout,
+}
+
+/// build=compile+publish; test=fmt+clippy+unit/doc; lint=fmt+clippy; integration=musl svcs+tests in container; e2e=musl bins+e2e; ui-gates=node>=18 ratchet; analysis=fmt+clippy as a list of findings (log part "findings")
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum Level {
+    Build,
+    Test,
+    Lint,
+    Integration,
+    E2e,
+    @rpcbin.Wire(word: "ui-gates") @std.Json(rename: "ui-gates") UiGates,
+    Analysis,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct LinkedRepo {
+    /// "org/repo"
+    pub repo: str = "",
+    /// blake3 of synced manifest
+    pub tree_hash: str = "",
+    /// "<crate> -> <repo>"
+    pub patched: std.Vec<str> = [],
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct LockChange {
+    pub lock: str = "",
+    pub crate_name: str = "",
+    /// ver or ver#rev; ""=absent
+    pub r#from: str = "",
+    /// ver or ver#rev; ""=absent
+    pub to: str = "",
+    /// ""=path/workspace
+    pub source: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct LockHash {
+    /// rel: repo root
+    pub path: str,
+    pub blake3: str = "",
+}
+
+/// Accepted lab --platforms; host=native
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum Platform {
+    @rpcbin.Wire(word: "linux-musl-x86_64") @std.Json(rename: "linux-musl-x86_64") LinuxMuslX8664,
+    @rpcbin.Wire(word: "linux-musl-arm64") @std.Json(rename: "linux-musl-arm64") LinuxMuslArm64,
+    @rpcbin.Wire(word: "linux-x86_64") @std.Json(rename: "linux-x86_64") LinuxX8664,
+    @rpcbin.Wire(word: "linux-arm64") @std.Json(rename: "linux-arm64") LinuxArm64,
+    @rpcbin.Wire(word: "macos-arm64") @std.Json(rename: "macos-arm64") MacosArm64,
+    @rpcbin.Wire(word: "macos-x86_64") @std.Json(rename: "macos-x86_64") MacosX8664,
+    @rpcbin.Wire(word: "windows-x86_64") @std.Json(rename: "windows-x86_64") WindowsX8664,
+    Host,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PlatformReport {
+    /// lab label | "web"
+    pub platform: str = "",
+    /// TOML report drop id
+    pub report_drop: str = "",
+    /// ""=none
+    pub lock_drop: str = "",
+    pub pool: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PublishSpec {
+    /// ""=hero_builds
+    pub pool: str = "",
+    /// true=publish nothing
+    pub skip: bool = false,
+}
+
+/// Legacy field; rejected if present.
+@derive(rpcbin.Wire, std.Json)
+pub struct RetiredTestRun {
+    pub packages: std.Option<std.Vec<str>> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Admission {
+    /// MB
+    pub mem_budget_mb: u64 = 0,
+    /// MB
+    pub mem_reserved_mb: u64 = 0,
+    /// MB before safety floor
+    pub mem_available_mb: std.Option<u64> = .None,
+    /// MB
+    pub mem_safety_floor_mb: std.Option<u64> = .None,
+    /// MB
+    pub debug_estimate_mb: u64 = 0,
+    /// MB
+    pub release_estimate_mb: u64 = 0,
+    pub cold_running: u32 = 0,
+    /// cold builds admitted at once
+    pub max_cold_builds: std.Option<u32> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BinaryFile {
+    pub name: str = "",
+    pub profile: str = "",
+    pub platform: str = "",
+    pub kind: str = "",
+    pub size_bytes: u64 = 0,
+    pub blake3: str = "",
+    pub drop: str = "",
+    pub pool: str = "",
+    pub published: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BinarySet {
+    pub project_key: str,
+    pub branch: str = "",
+    pub commit: str = "",
+    /// unix s
+    pub commit_time: i64 = 0,
+    /// unix s
+    pub built_at: i64 = 0,
+    pub files: std.Vec<BinaryFile> = [],
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct CacheSummary {
+    /// "mbx" | "none"
+    pub cache: std.Option<str> = .None,
+    pub mbx_dir: std.Option<str> = .None,
+    /// MBX_GC_MAX_TOTAL_SIZE
+    pub mbx_max_size: std.Option<str> = .None,
+    /// MB
+    pub mbx_size_mb: std.Option<u64> = .None,
+    pub mbx_hits: std.Option<u64> = .None,
+    pub mbx_misses: std.Option<u64> = .None,
+    /// <target_root>/<platform>/<triple?>/<profile>
+    pub target_root: str = "",
+    /// "<platform>/<triple?>/<profile>"
+    pub target_trees: std.Vec<str> = [],
+    /// MB
+    pub min_free_mb: std.Option<u64> = .None,
+    /// MB; 0=no cap
+    pub cache_budget_mb: std.Option<u64> = .None,
+    /// MB
+    pub build_reserve_mb: std.Option<u64> = .None,
+    /// may evict shared target
+    pub owns_target: std.Option<bool> = .None,
+    /// MB (logical, incl reflinks)
+    pub cache_used_mb: std.Option<u64> = .None,
+    /// unix s
+    pub last_eviction_at: std.Option<i64> = .None,
+    pub last_eviction_reason: std.Option<str> = .None,
+    /// MB
+    pub last_eviction_freed_mb: std.Option<u64> = .None,
+    /// targets met
+    pub last_eviction_satisfied: std.Option<bool> = .None,
+    /// MB, cargo's git checkouts after the last pass
+    pub cargo_git_size_mb: std.Option<u64> = .None,
+    /// MB; 0=none
+    pub cargo_git_budget_mb: std.Option<u64> = .None,
+    /// MB of git checkouts the last pass removed
+    pub last_eviction_cargo_git_freed_mb: std.Option<u64> = .None,
+    /// MB; 0=none
+    pub project_target_budget_mb: std.Option<u64> = .None,
+    /// MB, per-repo compile trees, as last sampled
+    pub project_target_mb: std.Option<u64> = .None,
+    /// MB; 0=none
+    pub check_target_budget_mb: std.Option<u64> = .None,
+    /// MB, test compile tree, as disk_measure last measured it; ?=not measured
+    pub check_target_mb: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct ProjectWarmth {
+    pub project_key: str,
+    /// MB
+    pub size_mb: u64 = 0,
+    /// unix s
+    pub last_used_at: i64 = 0,
+    pub slots: u32 = 0,
+    pub slots_in_use: u32 = 0,
+    pub entries: std.Vec<WarmEntry> = [],
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct RepoBranchStatus {
+    pub project_key: str,
+    pub branch: str = "",
+    pub last_commit: str = "",
+    /// unix s
+    pub last_build_at: i64 = 0,
+    pub session_open: bool = false,
+    /// synced tree on host
+    pub warm: bool = false,
+    pub platforms: std.Vec<str> = [],
+}
+
+/// hero_builder.system — security mode, host status, and cost estimate RPCs
+@derive(rpcbin.Wire, std.Json)
+pub struct RunningBuild {
+    pub job_id: str,
+    pub project_key: str,
+    pub branch: str = "",
+    pub commit: str = "",
+    pub profile: str = "",
+    pub platforms: std.Vec<str> = [],
+    /// false=will not publish
+    pub publishes: bool = false,
+    /// unix s
+    pub started_at: i64 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct SystemStatus {
+    /// router identity; ""=unknown
+    pub node: str = "",
+    pub hostname: str = "",
+    pub version: str = "",
+    pub build_commit: str = "",
+    /// supported build targets
+    pub platforms: std.Vec<str> = [],
+    /// unix s
+    pub sampled_at: i64 = 0,
+    /// unix s
+    pub binaries_at: i64 = 0,
+    pub cpu_pct: f64 = 0.0,
+    pub cpu_cores: u32 = 0,
+    pub load_avg_1m: f64 = 0.0,
+    pub mem_used_pct: f64 = 0.0,
+    /// MB
+    pub mem_total_mb: u64 = 0,
+    /// MB
+    pub mem_available_mb: u64 = 0,
+    /// MB
+    pub disk_total_mb: u64 = 0,
+    /// MB
+    pub disk_free_mb: u64 = 0,
+    pub disk_used_pct: u32 = 0,
+    /// below build reserve after eviction
+    pub above_high_watermark: bool = false,
+    pub running: u32 = 0,
+    pub queued: u32 = 0,
+    pub cap: u32 = 0,
+    pub max_queue_length: u32 = 0,
+    pub building: std.Vec<RunningBuild> = [],
+    pub repos: std.Vec<RepoBranchStatus> = [],
+    pub binaries: std.Vec<BinarySet> = [],
+    pub node_name: std.Option<str> = .None,
+    pub free_slots: std.Option<u32> = .None,
+    pub cache: std.Option<CacheSummary> = .None,
+    /// drop_pool name
+    pub build_pool: std.Option<str> = .None,
+    /// can publish to build_pool
+    pub pool_writer: std.Option<bool> = .None,
+    /// build and storage (its router stores for build_pool); false=build only
+    pub storage: std.Option<bool> = .None,
+    pub projects: std.Option<std.Vec<ProjectWarmth>> = .None,
+    pub admission: std.Option<Admission> = .None,
+    /// s
+    pub queue_eta_s: std.Option<u64> = .None,
+    /// Linux + container engine
+    pub can_containers: std.Option<bool> = .None,
+    pub containers_busy: std.Option<bool> = .None,
+    /// flags: link_repos skip_dioxus_bundle requester coalesce sibling_sessions
+    /// stable_slot_workspaces dependency_trees drop_pool levels git_deps ui_gates lint analysis
+    /// collections docs oschema slides
+    /// supported request flags; ?=none
+    pub capabilities: std.Option<std.Vec<str>> = .None,
+    /// commit this builder drains for (auto-update); free_slots is 0 meanwhile; ?=none
+    pub update_pending: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WarmEntry {
+    pub profile: str = "",
+    /// lab label; "host"=none
+    pub platform: str = "",
+    /// in project target dir
+    pub warm: bool = false,
+    /// unix s
+    pub last_build_at: i64 = 0,
+    /// ms; 0=none
+    pub warm_duration_ms: u64 = 0,
+    /// ms; 0=none
+    pub cold_duration_ms: u64 = 0,
+    /// MB; 0=none
+    pub peak_mem_mb: u64 = 0,
+}
+
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "build")
+pub shareable service BuildCalls {
+    fn build_repo(req: BuildRepoReq) -> BuildRepoResp fails { rpcbin.Fault }
+    fn build_result(job_id: str) -> BuildResult fails { rpcbin.Fault }
+    fn build_cancel(sid: str) -> bool fails { rpcbin.Fault }
+    fn build_log_read(req: BuildLogReadReq) -> BuildLogChunk fails { rpcbin.Fault }
+}
+
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "system")
+pub shareable service SystemCalls {
+    fn system_status_brief() -> SystemStatus fails { rpcbin.Fault }
+}
+
+/// What each call is known by at a service named `hero_builder`: a test holds ours against it.
+pub const IDS: [(str, str, str); 5] = [("build", "build_repo", "614e8b1708a9e968"), ("build", "build_result", "d8559971034f64a6"), ("build", "build_cancel", "c513fec531553c45"), ("build", "build_log_read", "3198942444bd5d07"), ("system", "system_status_brief", "b40d340b8ee915ed")]

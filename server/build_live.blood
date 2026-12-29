@@ -1,0 +1,157 @@
+/// The methods of `build`: they write and read rows, logs and files. The workers do the building.
+namespace buildmaster.build
+
+priv const LOG_PART: u64 = 262_144
+priv const FILE_PART: u64 = 524_288
+
+priv fn missing(what: str) -> rpcbin.Fault { rpcbin.Fault { status: 1, code: -32002, text: what.clone() } }
+
+/// The request as a build that nobody has begun.
+pub fn build_of(req: BuildReq, asked_by: str) -> Build fails { rpcbin.Fault } {
+    if !buildmaster.is_repo(req.repo) { fail store.refused("repo: `owner/name` of the Forge") }
+    if !buildmaster.is_ref(req.git_ref) { fail store.refused("git_ref: a branch, a tag or a whole commit") }
+    let path = (req.path ?? "").clone()
+    if !path.is_empty() && !buildmaster.is_path(path) { fail store.refused("path: a folder in the repository") }
+    let kind = if req.kind == .Auto && !path.is_empty() { BuildKind.Book } else { req.kind }
+    if kind == .Book && path.is_empty() { fail store.refused("path: a book needs its folder") }
+    if kind != .Book && !path.is_empty() { fail store.refused("path: only for a book") }
+    for p in req.platforms { if buildmaster.platform_of(p) is .None { fail store.refused("platforms: `$p` is not known") } }
+    if !req.platforms.is_empty() && (kind == .Book || kind == .Blood) { fail store.refused("platforms: only for Rust") }
+    Build { repo: req.repo.clone(), git_ref: req.git_ref.clone(), kind, level: req.level, path, platforms: req.platforms.clone(), state: .Queued, asked_by: asked_by.clone() }
+}
+
+/// Whether `x` is a build of what `b` asks for.
+priv fn same(x: Build, b: Build) -> bool {
+    x.repo == b.repo && x.level == b.level && x.path == b.path && x.platforms == b.platforms && (x.kind == b.kind || b.kind == .Auto) &&
+        (x.git_ref == b.git_ref || (!x.commit.is_empty() && x.commit == b.git_ref))
+}
+
+priv fn newest_first(mut all: Vec<Build>) { all.sort_by() { m, n => (rpcbin.number_of(n.sid ?? "") ?? 0).cmp(rpcbin.number_of(m.sid ?? "") ?? 0) } }
+
+/// Bytes of a file from `at` on, at most `most`; and its size.
+pub fn part_of(file: str, at: u64, most: u64) -> (Vec<u8>, u64) needs { std.sys.Fs } fails { rpcbin.Fault } {
+    try {
+        let fd = std.sys.Fs.open(file, .Read)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        let size = std.sys.Fs.size(fd)?
+        let out = std.bytes.Bytes.new()
+        if at < size { let _ = std.sys.Fs.read_at(fd, at, std.num.min(most, size - at), mut out)? }
+        (std.bytes.Bytes.into_vec(move out), size)
+    } catch { std.sys.IoError { kind, .. } => fail missing("it cannot be read: $kind") }
+}
+
+/// How many of these bytes are whole characters; a log may hold a cut one at its end.
+pub fn whole(bytes: Vec<u8>) -> u64 {
+    let n = bytes.len()
+    for back in 1..=std.num.min(3, n) {
+        let b = bytes[n - back]
+        if b < 128 { return n }
+        if b >= 192 { return if (b >= 240 && back < 4) || (b >= 224 && back < 3) || back < 2 { n - back } else { n } }
+    }
+    n
+}
+
+pub layer BuildApi.Live: BuildApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    fn build_start(req: BuildReq) -> Build fails { rpcbin.Fault } {
+        let who = rpcbin.Caller.who()
+        let b = build_of(req, who.router_key ?? "box")?
+        if !req.force {
+            let known = store.having<Build>([store.word_cell("repo", b.repo)])?
+            newest_first(mut known)
+            for x in known {
+                if !same(x, b) { continue }
+                if x.state == .Queued || x.state == .Running || (x.state == .Done && buildmaster.is_commit(b.git_ref)) { return x.clone() }
+            }
+        }
+        store.put<Build>(b)?
+    }
+
+    fn build_cancel(build_sid: str) -> bool fails { rpcbin.Fault } {
+        let b = store.get<Build>(build_sid)?
+        if b.ended_at is .Some(_) { return false }
+        let x = b.clone()
+        x.state = .Cancelled
+        x.ended_at = .Some(buildmaster.now())
+        if !buildmaster.moved(x)? { return false }
+        if b.builder == "local" { buildmaster.stop_group(build_sid) }
+        else if !b.builder_job.is_empty() {
+            for m in store.having<buildmaster.builders.Builder>([store.word_cell("name", b.builder)])? { buildmaster.take_back_or_say(m, b.builder_job) }
+        }
+        true
+    }
+
+    fn build_remove(build_sid: str) -> bool fails { rpcbin.Fault } {
+        let .Some(b) = store.find<Build>(build_sid)? else { return false }
+        if b.ended_at is .None { fail store.refused("it has not ended: cancel it first") }
+        buildmaster.gone(build_sid)?
+        true
+    }
+
+    fn build_search(req: BuildSearch) -> std.Vec<Build> fails { rpcbin.Fault } {
+        let where: Vec<store.Cell> = []
+        if req.repo is .Some(r) { where.push(store.word_cell("repo", r)) }
+        if req.kind is .Some(k) { where.push(store.word_cell("kind", store.word(k))) }
+        if req.state is .Some(s) { where.push(store.word_cell("state", store.word(s))) }
+        let found = if where.is_empty() { store.all<Build>()? } else { store.having<Build>(where)? }
+        newest_first(mut found)
+        let most = std.num.min(req.limit.to_u64(), 500)
+        if found.len() > most { found.slice(0, most) } else { found }
+    }
+
+    fn build_latest(req: BuildReq) -> Build fails { rpcbin.Fault } {
+        let b = build_of(req, "")?
+        let known = store.having<Build>([store.word_cell("repo", b.repo)])?
+        newest_first(mut known)
+        for x in known { if x.state == .Done && same(x, b) { return x.clone() } }
+        fail missing("no build of ${b.repo} ${b.git_ref} is done")
+    }
+
+    fn build_log_read(req: LogRead) -> LogPart fails { rpcbin.Fault } {
+        let b = store.get<Build>(req.build_sid)?
+        let file = buildmaster.Home.places().log_of(req.build_sid)
+        let ended = b.ended_at is .Some(_)
+        if !(std.sys.Fs.exists(file) ?? false) { return LogPart { text: "", next: 0, done: ended } }
+        let (bytes, size) = part_of(file, req.offset, LOG_PART)?
+        // The rest of a cut character comes with the next piece, unless there is none.
+        let n = if ended && req.offset + bytes.len() >= size { bytes.len() } else { whole(bytes) }
+        let text = std.text.from_utf8_lossy(bytes.slice(0, n))
+        LogPart { text, next: req.offset + n, done: ended && req.offset + n >= size }
+    }
+
+    fn build_file_read(req: FileRead) -> FilePart fails { rpcbin.Fault } {
+        let b = store.get<Build>(req.build_sid)?
+        // Only a name that the build has: it goes in a path.
+        for f in b.files {
+            if f.name != req.name { continue }
+            if f.drop is .Some(d) { fail store.refused("it is in the drop pool ${f.pool ?? ""} of ${b.builder}, as $d") }
+            let (bytes, size) = part_of("${buildmaster.Home.places().files_of(req.build_sid)}/${f.name}", req.offset, FILE_PART)?
+            return FilePart { base64: std.enc.base64_str(bytes, .Standard), next: req.offset + bytes.len(), done: req.offset + bytes.len() >= size }
+        }
+        fail missing("the build has no file ${req.name}")
+    }
+
+    fn queue_state() -> QueueState fails { rpcbin.Fault } {
+        let q = QueueState {}
+        for b in store.having<Build>([store.word_cell("state", "running")])? { if b.builder == "local" { q.local_running += 1 } else { q.builder_running += 1 } }
+        for b in store.having<Build>([store.word_cell("state", "queued")])? { if b.kind == .Rust { q.builder_waiting += 1 } else { q.local_waiting += 1 } }
+        q
+    }
+}
+
+priv fn refused(req: BuildReq) -> bool { (try build_of(req, "")) is .Err(_) }
+
+test "a request that makes no sense is refused" {
+    assert refused(BuildReq { repo: "x" }) && refused(BuildReq { repo: "a/b", git_ref: "--x" }) && refused(BuildReq { repo: "a/b", kind: .Book })
+    assert refused(BuildReq { repo: "a/b", kind: .Blood, path: .Some("docs") }) && refused(BuildReq { repo: "a/b", kind: .Book, path: .Some("../x") })
+    assert refused(BuildReq { repo: "a/b", kind: .Rust, platforms: ["dos"] }) && refused(BuildReq { repo: "a/b", kind: .Blood, platforms: ["linux-x86_64"] })
+}
+
+test "a path makes it a book" { assert (build_of(BuildReq { repo: "a/b", path: .Some("docs/x") }, "box") catch { rpcbin.Fault { .. } => Build { repo: "", kind: .Auto, level: .Build, state: .Failed } }).kind == .Book }
+
+test "a character that is cut waits for its rest" {
+    let all = std.bytes.of_str("ab\u{e9}")
+    assert whole(all) == 4 && whole(all.slice(0, 3)) == 2 && whole(all.slice(0, 2)) == 2
+    let euro = std.bytes.of_str("a\u{20ac}")
+    assert whole(euro) == 4 && whole(euro.slice(0, 3)) == 1 && whole(euro.slice(0, 2)) == 1
+    assert whole([]) == 0
+}

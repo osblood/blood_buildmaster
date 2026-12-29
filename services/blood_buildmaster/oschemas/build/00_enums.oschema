@@ -1,0 +1,9 @@
+# blood_buildmaster.build — a build, its log and its files
+
+# auto=workspace.blood or package.blood: blood, Cargo.toml: rust; book needs a path
+BuildKind = "auto" | "blood" | "rust" | "book"
+
+# build=release files; test=the tests of the repo, no files
+BuildLevel = "build" | "test"
+
+BuildState = "queued" | "running" | "done" | "failed" | "cancelled"

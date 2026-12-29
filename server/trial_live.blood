@@ -1,0 +1,165 @@
+/// The methods of `trial`, and the worker that runs them: in a container at hero_system_sal, on this machine.
+namespace buildmaster.trial
+
+priv const SAL: str = "hero_system_sal"
+priv const LIMIT_S: i64 = 900
+priv const OUTPUT: u64 = 65_536
+
+pub layer TrialApi.Live: TrialApi needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock } {
+    fn trial_start(req: TrialReq) -> Trial fails { rpcbin.Fault } {
+        let b = store.get<buildmaster.build.Build>(req.build_sid)?
+        if b.state != .Done { fail store.refused("the build is ${store.word(b.state)}, not done") }
+        let kept = false
+        for f in b.files { if f.drop is .None { kept = true } }
+        if !kept { fail store.refused("its files are not kept here") }
+        if req.script.trim().is_empty() { fail store.refused("script: what to run") }
+        if (req.hero ?? buildmaster.Home.places().trial_hero).is_empty() { fail store.refused("hero: nobody chose where trials run (setting BLOOD_BUILDMASTER_TRIAL_HERO)") }
+        store.put<Trial>(Trial { build_sid: req.build_sid.clone(), image: req.image.clone(), script: req.script.clone(), state: .Running, exit_code: -1, hero: (req.hero ?? buildmaster.Home.places().trial_hero).clone() })?
+    }
+}
+
+/// The container of a trial: it waits, gets the files, and then runs the script. It has no rights on the machine, and sees
+/// no folder of it: the files are brought in, so the Hero may be any machine. One that is forgotten ends by itself.
+pub fn spec_of(t: Trial) -> sal.ContainerSpec {
+    sal.ContainerSpec {
+        name: .Some("blood_buildmaster_trial_${t.sid ?? ""}"),
+        image: t.image.clone(),
+        cmd: .Some(["sleep", "${LIMIT_S * 2}"]),
+        init: .Some(true),
+        auto_remove: true,
+        memory_bytes: .Some(4_294_967_296),
+        cpus: .Some(2.0),
+        start: true,
+    }
+}
+
+/// Waits for what the SAL does: it answers at once, and works on.
+priv fn finished(op: str) needs { sal.OpCalls, std.tasks.Tasks } fails { rpcbin.Fault } {
+    loop {
+        let o = sal.OpCalls.op_get(op)?
+        match o.state {
+            .Queued | .Running | .Cancelling => (),
+            .Succeeded => return,
+            _ => fail rpcbin.Fault { status: 1, code: -32603, text: if o.error is .Some(e) { e.message.clone() } else { "${o.kind} ended as ${o.state}" } },
+        }
+        std.tasks.sleep(std.time.millis(200)) catch { _ => fail rpcbin.Fault { status: 8, code: -32058, text: STOPPED } }
+    }
+}
+
+priv const STOPPED: str = "told to stop"
+
+priv fn exec(name: str, words: Vec<str>, env: Map<str, str>, ms: u64) -> sal.ContainerExecResult needs { sal.ContainerCalls, sal.OpCalls, std.tasks.Tasks } fails { rpcbin.Fault } {
+    // With a title: else the whole command is one.
+    let op = sal.OpOptions { title: .Some("$name: exec"), wait_ms: .Some(5000) }
+    let r = sal.ContainerCalls.container_exec(sal.ContainerExecReq { id: name.clone(), cmd: words.clone(), env: .Some(env.clone()), timeout_ms: .Some(ms), op: .Some(op) })?
+    finished(r.op_id)?
+    sal.ContainerCalls.container_exec_result(r.op_id)?
+}
+
+/// Bytes of a file in one call, and the text of that in how many variables: Linux lets one be 128 KiB at most.
+priv const PIECE: u64 = 589_824
+priv const WORD: u64 = 98_304
+
+/// The text cut in words, as the variables C0, C1, ..
+pub fn variables(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for i in 0..8 {
+        let at = std.num.min(i * WORD, text.len())
+        let _ = out.insert("C$i", text[at..std.num.min(at + WORD, text.len())].clone())
+    }
+    out
+}
+
+/// Puts one file of the build in /build. In the environment, because the SAL writes a command in its log.
+priv fn bring(name: str, file: str, f: buildmaster.build.BuiltFile) needs { sal.ContainerCalls, sal.OpCalls, std.sys.Fs, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let at: u64 = 0
+    while at < f.bytes {
+        let (bytes, _) = buildmaster.build.part_of(file, at, PIECE)?
+        if bytes.is_empty() { fail rpcbin.Fault { status: 1, code: -32603, text: "${f.name} is shorter than it was" } }
+        at += bytes.len()
+        let env = variables(std.enc.base64_str(bytes, .Standard))
+        let _ = env.insert("F", "/build/${f.name}")
+        let r = exec(name, ["sh", "-c", "mkdir -p /build && printf %s \"$$C0$$C1$$C2$$C3$$C4$$C5$$C6$$C7\" | base64 -d >> \"$$F\""], env, 60_000)?
+        if !r.success { fail rpcbin.Fault { status: 1, code: -32603, text: "${f.name} did not get in the container: ${r.stderr}" } }
+    }
+    let about: Map<str, str> = Map.new()
+    let _ = about.insert("S", f.sha256.clone())
+    let _ = about.insert("F", f.name.clone())
+    let r = exec(name, ["sh", "-c", "cd /build && printf '%s  %s\\n' \"$$S\" \"$$F\" | sha256sum -c && chmod 755 \"$$F\""], about, 60_000)?
+    if !r.success { fail rpcbin.Fault { status: 1, code: -32603, text: "${f.name} came in the container damaged: ${r.stdout}${r.stderr}" } }
+}
+
+/// Runs a trial, in one session at the SAL.
+priv fn run(t: Trial, name: str) -> sal.ContainerExecResult needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = store.get<buildmaster.build.Build>(t.build_sid)?
+    let folder = buildmaster.Home.places().files_of(t.build_sid)
+    try { with_timeout(std.time.millis(LIMIT_S * 1000)) {
+        let at = buildmaster.open_at(t.hero, SAL)?
+        defer { buildmaster.close_at(at) }
+        provide { sal.ContainerCalls.Remote(at), sal.OpCalls.Remote(at) } {
+            // The image may have to be fetched first.
+            let r = sal.ContainerCalls.container_run(sal.ContainerRunReq { spec: spec_of(t) })?
+            finished(r.op_id)?
+            for f in b.files { if f.drop is .None { bring(name, "$folder/${f.name}", f)? } }
+            exec(name, ["sh", "-c", t.script.clone()], Map.new(), (LIMIT_S * 1000).to_u64())?
+        }
+    } } catch { std.tasks.Timeout => fail rpcbin.Fault { status: 8, code: -32058, text: "not ready after ${LIMIT_S / 60} minutes" }, rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+/// Removes its container, when there is one.
+priv fn clear(t: Trial, name: str) needs { buildmaster.Home, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(t.hero, SAL)?
+        defer { buildmaster.close_at(at) }
+        provide { sal.ContainerCalls.Remote(at) } {
+            let all = sal.ContainerCalls.container_list(sal.ContainerListReq { all: true })?
+            let there = false
+            for c in all { if c.name == name { there = true } }
+            if there { let _ = sal.ContainerCalls.container_remove(sal.ContainerRemoveReq { id: name.clone(), force: true, volumes: true })? }
+        }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(SAL, t.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+/// The end of what it said.
+pub fn last_of(s: str) -> str { if s.len() <= OUTPUT { s.clone() } else { s[s.floor_char_boundary(s.len() - OUTPUT)..s.len()].clone() } }
+
+priv fn one(t: Trial) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let x = t.clone()
+    let name = spec_of(t).name ?? ""
+    x.container = name.clone()
+    try {
+        // One that was left by a stop in the middle.
+        clear(t, name)?
+        let r = run(t, name)?
+        x.exit_code = r.exit_code
+        x.output = last_of("${r.stdout}${r.stderr}")
+        x.state = if r.success { .Passed } else { .Failed }
+    } catch { rpcbin.Fault { text, .. } => { x.state = .Failed; x.output = text.clone() } }
+    // Told to stop: it is done again after the next start.
+    if (try std.tasks.sleep(std.time.millis(1))) is .Err(_) { return }
+    if (try clear(t, name)) is .Err(f) { std.sys.Stdio.eprintln("$name is still there: ${f.text}") }
+    x.ended_at = .Some(buildmaster.now())
+    if store.exists<Trial>(t.sid ?? "")? { buildmaster.saved<Trial>(x)? }
+}
+
+/// The worker for trials, until it is told to stop.
+pub fn work() needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    while (try std.tasks.sleep(std.time.millis(500))) is .Ok(_) {
+        try { for t in store.having<Trial>([store.word_cell("state", "running")])? { one(t)? } } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a trial: $text") }
+    }
+}
+
+test "a trial has no rights on the machine, and sees no folder of it" {
+    let s = spec_of(Trial { build_sid: "0101", state: .Running, script: "true", image: "x" })
+    assert !s.privileged && s.cap_add is .None && s.devices is .None && s.network is .None && s.mounts is .None && s.auto_remove
+}
+
+test "a file is cut so that nothing is lost" {
+    let text = "ab".repeat(PIECE * 4 / 3 / 2)
+    assert std.enc.base64_encoded_len(PIECE, .Standard) == text.len()
+    let v = variables(text)
+    let back = ""
+    for i in 0..8 { let w = v.lookup("C$i") ?? ""; assert w.len() < 131_072; back.push(w) }
+    assert back == text
+    assert (variables("abc").lookup("C0") ?? "") == "abc" && (variables("abc").lookup("C7") ?? "x") == ""
+}

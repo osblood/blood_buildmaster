@@ -1,0 +1,404 @@
+/// The calls to hero_system_sal that we make. Written by `scripts/clients.py`. Do not edit: it is written again.
+namespace sal
+
+/// Run a command inside a running container
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerExecReq {
+    /// engine; ?=auto-discovered local engine
+    pub target: std.Option<ContainerTarget> = .None,
+    /// id or name
+    pub id: str,
+    /// argv, no shell
+    pub cmd: std.Vec<str> = [],
+    /// extra environment
+    pub env: std.Option<std.Map<str, str>> = .None,
+    /// working dir
+    pub workdir: std.Option<str> = .None,
+    pub user: std.Option<str> = .None,
+    /// ms; ?=cmd.default_timeout_ms
+    pub timeout_ms: std.Option<u64> = .None,
+    /// async options (wait, keep, title)
+    pub op: std.Option<OpOptions> = .None,
+}
+
+/// Output and exit code of an exec
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerExecResult {
+    /// process exit code
+    pub exit_code: i32 = 0,
+    /// true=exit code 0
+    pub success: bool = false,
+    /// standard output
+    pub stdout: str = "",
+    /// standard error
+    pub stderr: str = "",
+}
+
+/// Container listing filters
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerListReq {
+    /// engine; ?=auto-discovered local engine
+    pub target: std.Option<ContainerTarget> = .None,
+    /// include stopped
+    pub r#all: bool = false,
+    /// substring
+    pub name: std.Option<str> = .None,
+    /// "key" or "key=value"
+    pub label: std.Option<str> = .None,
+}
+
+/// Container id or name to delete; force removes a running one, volumes drops its anonymous volumes
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerRemoveReq {
+    /// engine; ?=auto-discovered local engine
+    pub target: std.Option<ContainerTarget> = .None,
+    /// id or name
+    pub id: str,
+    /// remove running
+    pub force: bool = false,
+    /// remove anonymous volumes
+    pub volumes: bool = false,
+}
+
+/// Create, start and optionally wait for a container
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerRunReq {
+    pub spec: ContainerSpec,
+    /// block until exit and collect logs
+    pub wait: bool = false,
+}
+
+/// Run outcome
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerRunResult {
+    pub id: str,
+    pub name: str = "",
+    /// ?=wait=false
+    pub exit_code: std.Option<i32> = .None,
+    /// ?=wait=false or auto_remove
+    pub stdout: std.Option<str> = .None,
+    /// ?=wait=false or auto_remove
+    pub stderr: std.Option<str> = .None,
+}
+
+/// Everything needed to create a container
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerSpec {
+    /// engine; ?=auto
+    pub target: std.Option<ContainerTarget> = .None,
+    /// ?=engine generated
+    pub name: std.Option<str> = .None,
+    /// e.g. "alpine:3.20"
+    pub image: str = "",
+    /// command args; ?=image default
+    pub cmd: std.Option<std.Vec<str>> = .None,
+    /// overrides image entrypoint
+    pub entrypoint: std.Option<std.Vec<str>> = .None,
+    /// environment variables
+    pub env: std.Option<std.Map<str, str>> = .None,
+    /// container labels
+    pub labels: std.Option<std.Map<str, str>> = .None,
+    /// working dir inside
+    pub workdir: std.Option<str> = .None,
+    /// user or uid:gid
+    pub user: std.Option<str> = .None,
+    /// container hostname
+    pub hostname: std.Option<str> = .None,
+    /// published ports
+    pub ports: std.Option<std.Vec<PortMap>> = .None,
+    /// bind mounts and volumes
+    pub mounts: std.Option<std.Vec<Mount>> = .None,
+    /// ?="bridge"
+    pub network: std.Option<str> = .None,
+    /// "no" | "always" | "unless-stopped" | "on-failure"; ?="no"
+    pub restart: std.Option<str> = .None,
+    /// --rm
+    pub auto_remove: bool = false,
+    /// allocate a TTY
+    pub tty: bool = false,
+    /// full host privileges; dangerous
+    pub privileged: bool = false,
+    /// host devices passed in (--device)
+    pub devices: std.Option<std.Vec<DeviceMap>> = .None,
+    /// Linux capabilities added (--cap-add), e.g. "NET_ADMIN"
+    pub cap_add: std.Option<std.Vec<str>> = .None,
+    /// tini PID 1
+    pub init: std.Option<bool> = .None,
+    /// bytes; ?=unlimited
+    pub memory_bytes: std.Option<u64> = .None,
+    /// e.g. 0.5; ?=unlimited
+    pub cpus: std.Option<f32> = .None,
+    /// e.g. "linux/amd64"
+    pub platform: std.Option<str> = .None,
+    /// pull if missing; ?=true
+    pub pull: std.Option<bool> = .None,
+    /// true=start right after create
+    pub start: bool = false,
+    /// async options (wait, keep, title)
+    pub op: std.Option<OpOptions> = .None,
+}
+
+/// created, running, paused, restarting, removing, exited=stopped after running, dead=failed removal, unknown
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum ContainerState {
+    Created,
+    Running,
+    Paused,
+    Restarting,
+    Removing,
+    Exited,
+    Dead,
+    Unknown,
+}
+
+/// List row of a container
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerSummary {
+    /// container id
+    pub id: str,
+    /// container name
+    pub name: str = "",
+    /// image reference
+    pub image: str = "",
+    /// image id
+    pub image_id: str,
+    /// command line
+    pub command: str = "",
+    /// lifecycle state
+    pub state: ContainerState,
+    /// engine status text, e.g. "Up 3 hours"
+    pub status: str = "",
+    /// creation time
+    pub created: rpcbin.Time,
+    /// published ports
+    pub ports: std.Vec<PortMap> = [],
+    pub labels: std.Map<str, str> = std.Map.new(),
+}
+
+/// Engine selector; ?=auto-discover. ssh wins over socket.
+@derive(rpcbin.Wire, std.Json)
+pub struct ContainerTarget {
+    /// unix socket path
+    pub socket: std.Option<str> = .None,
+    /// "[user@]host[:port]" from engine_deploy
+    pub ssh: std.Option<str> = .None,
+}
+
+/// A host device made available inside the container
+@derive(rpcbin.Wire, std.Json)
+pub struct DeviceMap {
+    /// device path on the host, e.g. "/dev/net/tun"
+    pub host: str = "",
+    /// path inside the container; ?=host
+    pub container: std.Option<str> = .None,
+    /// cgroup permissions, letters of "rwm"; ?="rwm"
+    pub permissions: std.Option<str> = .None,
+}
+
+/// Bind mount or named volume
+@derive(rpcbin.Wire, std.Json)
+pub struct Mount {
+    /// host path (bind) or volume name
+    pub source: str = "",
+    /// container path
+    pub target: str = "",
+    /// true=mounted read-only
+    pub read_only: bool = false,
+    /// true=named volume | false=bind (path policy)
+    pub volume: bool = false,
+}
+
+/// Published port: container port to host port
+@derive(rpcbin.Wire, std.Json)
+pub struct PortMap {
+    /// port inside the container
+    pub container_port: u32 = 0,
+    /// ?=ephemeral
+    pub host_port: std.Option<u32> = .None,
+    pub host_ip: std.Option<str> = .None,
+    /// ?="tcp"
+    pub proto: std.Option<PortProto> = .None,
+}
+
+/// tcp, udp or sctp
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum PortProto {
+    Tcp,
+    Udp,
+    Sctp,
+}
+
+/// Status of one long-running operation: state, progress, error and result
+@derive(rpcbin.Wire, std.Json)
+pub struct OpInfo {
+    /// id returned by the ASYNC method that started it
+    pub op_id: str,
+    /// "<domain>.<method>"
+    pub kind: str = "",
+    /// human label
+    pub title: str = "",
+    /// queued, running, succeeded, failed, ...
+    pub state: OpState,
+    /// current step; ?=not reported
+    pub progress: std.Option<OpProgress> = .None,
+    /// caller tags
+    pub tags: std.Vec<str> = [],
+    /// recorded, unchecked
+    pub caller: std.Option<str> = .None,
+    /// when queued
+    pub created_at: rpcbin.Time,
+    /// ?=queued/never ran
+    pub started_at: std.Option<rpcbin.Time> = .None,
+    /// ?=running
+    pub finished_at: std.Option<rpcbin.Time> = .None,
+    /// ms
+    pub duration_ms: std.Option<u64> = .None,
+    /// why it failed; ?=none
+    pub error: std.Option<OpError> = .None,
+    /// true=also stored in the archive
+    pub archived: bool = false,
+    /// "pending:<op_id>" while hero_db down
+    pub archive_sid: std.Option<str> = .None,
+    /// memory eviction; ?=running or from archive
+    pub expires_at: std.Option<rpcbin.Time> = .None,
+    /// log lines produced
+    pub log_lines: u64 = 0,
+    /// log lines evicted from memory
+    pub log_dropped: u64 = 0,
+    /// op_get/op_wait only on succeeded
+    pub result_json: std.Option<str> = .None,
+}
+
+/// conflict=lock/non-empty/409 | input_required=missing secret | dependency_unavailable=hero_db/engine/mycelium/host | op_not_finished=<op>_result while running
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum ErrorCode {
+    InvalidInput,
+    NotFound,
+    AlreadyExists,
+    Forbidden,
+    PathDenied,
+    NotSupported,
+    Conflict,
+    InputRequired,
+    DependencyUnavailable,
+    ToolMissing,
+    ProcessFailed,
+    Timeout,
+    Cancelled,
+    Interrupted,
+    OpNotFinished,
+    Disabled,
+    Internal,
+}
+
+/// log severity, trace lowest
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Notice,
+    Warning,
+    Error,
+}
+
+/// Structured failure of an operation
+@derive(rpcbin.Wire, std.Json)
+pub struct OpError {
+    /// error class
+    pub code: ErrorCode,
+    /// what went wrong
+    pub message: str = "",
+    /// failed phase
+    pub step: std.Option<str> = .None,
+    /// outermost first
+    pub cause: std.Option<std.Vec<str>> = .None,
+    /// child process
+    pub exit_code: std.Option<i32> = .None,
+    /// what to try next
+    pub hint: std.Option<str> = .None,
+    /// first error line seq
+    pub log_seq: std.Option<u64> = .None,
+}
+
+/// Common options of every ASYNC method: wait, keep, title, log level
+@derive(rpcbin.Wire, std.Json)
+pub struct OpOptions {
+    /// ms to block before return (max 30000); ?=0
+    pub wait_ms: std.Option<u64> = .None,
+    /// archive on success (errors always archived); ?=false
+    pub keep: std.Option<bool> = .None,
+    /// ms in memory after finish, rounded up to s; ?=config default
+    pub retention_ms: std.Option<u64> = .None,
+    /// ?=""=auto
+    pub title: std.Option<str> = .None,
+    /// ?="info"
+    pub log_level: std.Option<LogLevel> = .None,
+    /// free labels to find the op later
+    pub tags: std.Option<std.Vec<str>> = .None,
+}
+
+/// Step counter of an operation
+@derive(rpcbin.Wire, std.Json)
+pub struct OpProgress {
+    /// step description
+    pub step: str = "",
+    /// steps completed, or bytes of a transfer
+    pub done: u64 = 0,
+    /// 0=unknown
+    pub total: u64 = 0,
+}
+
+/// Handle returned by every ASYNC method; result via the matching *_result method
+@derive(rpcbin.Wire, std.Json)
+pub struct OpRef {
+    /// id to poll or wait on
+    pub op_id: str,
+    /// "<domain>.<method>"
+    pub kind: str = "",
+    /// current state
+    pub state: OpState,
+    /// true=finished
+    pub done: bool = false,
+    /// failure; ?=none
+    pub error: std.Option<OpError> = .None,
+    /// JSON; set on succeeded
+    pub result_json: std.Option<str> = .None,
+}
+
+/// cancelled=manual or timeout
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum OpState {
+    Queued,
+    Running,
+    Cancelling,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "container")
+pub shareable service ContainerCalls {
+    fn container_run(req: ContainerRunReq) -> OpRef fails { rpcbin.Fault }
+    fn container_run_result(op_id: str) -> ContainerRunResult fails { rpcbin.Fault }
+    fn container_exec(req: ContainerExecReq) -> OpRef fails { rpcbin.Fault }
+    fn container_exec_result(op_id: str) -> ContainerExecResult fails { rpcbin.Fault }
+    fn container_remove(req: ContainerRemoveReq) -> bool fails { rpcbin.Fault }
+    fn container_list(req: ContainerListReq) -> std.Vec<ContainerSummary> fails { rpcbin.Fault }
+}
+
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "op")
+pub shareable service OpCalls {
+    @rpcbin.Op(reads: true)
+    fn op_get(op_id: str) -> OpInfo fails { rpcbin.Fault }
+}
+
+/// What each call is known by at a service named `hero_system_sal`: a test holds ours against it.
+pub const IDS: [(str, str, str); 7] = [("container", "container_run", "b08dcb584e48dd50"), ("container", "container_run_result", "3a5889c0ab924ea0"), ("container", "container_exec", "4d448dd0d5031c85"), ("container", "container_exec_result", "1ed42ca7ccdcb3b4"), ("container", "container_remove", "e37ba409fb064b43"), ("container", "container_list", "6c76ea45ef14dd26"), ("op", "op_get", "e5f1e1056230aeeb")]

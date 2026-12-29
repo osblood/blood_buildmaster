@@ -1,0 +1,246 @@
+/// Rust builds: one of the builders makes them. We hand them over, bring their log here, and note what came of them.
+namespace buildmaster
+
+/// Names of the service of a builder: today's, and the one from before its rename.
+pub const BUILDER_NAMES: [str; 2] = ["hero_builder", "hero_rust_builder"]
+
+priv const GONE_AFTER_S: i64 = 900
+
+pub fn ask_state(b: buildmaster.builders.Builder) -> builder.SystemStatus needs { Home, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(PATIENCE_MS)) {
+        let at = open_at(b.hero, b.r#service)?
+        defer { close_at(at) }
+        provide { builder.SystemCalls.Remote(at) } { builder.SystemCalls.system_status_brief()? }
+    } } catch { std.tasks.Timeout => fail late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+priv fn hand_over(b: buildmaster.builders.Builder, req: builder.BuildRepoReq) -> builder.BuildRepoResp needs { Home, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    // It fetches the repository before it answers.
+    try { with_timeout(std.time.millis(6 * PATIENCE_MS)) {
+        let at = open_at(b.hero, b.r#service)?
+        defer { close_at(at) }
+        provide { builder.BuildCalls.Remote(at) } { builder.BuildCalls.build_repo(req)? }
+    } } catch { std.tasks.Timeout => fail late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+/// How the job is, and then a piece of its log: in this order, so that a job that ended has written all of it.
+priv fn look(b: buildmaster.builders.Builder, job: str, offset: u64) -> (builder.BuildResult, builder.BuildLogChunk) needs { Home, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(PATIENCE_MS)) {
+        let at = open_at(b.hero, b.r#service)?
+        defer { close_at(at) }
+        provide { builder.BuildCalls.Remote(at) } {
+            let r = builder.BuildCalls.build_result(job)?
+            (r, builder.BuildCalls.build_log_read(builder.BuildLogReadReq { job_id: job.clone(), offset })?)
+        }
+    } } catch { std.tasks.Timeout => fail late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+pub fn take_back(b: buildmaster.builders.Builder, job: str) -> bool needs { Home, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    try { with_timeout(std.time.millis(PATIENCE_MS)) {
+        let at = open_at(b.hero, b.r#service)?
+        defer { close_at(at) }
+        provide { builder.BuildCalls.Remote(at) } { builder.BuildCalls.build_cancel(job)? }
+    } } catch { std.tasks.Timeout => fail late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+}
+
+/// It is over for us whatever the builder says; only then its work is for nothing.
+pub fn take_back_or_say(b: buildmaster.builders.Builder, job: str) needs { Home, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    if (try take_back(b, job)) is .Err(f) { std.sys.Stdio.eprintln("${b.name} may still work on $job: ${f.text}") }
+}
+
+pub fn platform_of(name: str) -> Option<builder.Platform> {
+    match name {
+        "linux-musl-x86_64" => .Some(.LinuxMuslX8664), "linux-musl-arm64" => .Some(.LinuxMuslArm64), "linux-x86_64" => .Some(.LinuxX8664), "linux-arm64" => .Some(.LinuxArm64),
+        "macos-arm64" => .Some(.MacosArm64), "macos-x86_64" => .Some(.MacosX8664), "windows-x86_64" => .Some(.WindowsX8664), _ => .None,
+    }
+}
+
+/// What the builder is asked to make.
+pub fn order_of(b: buildmaster.build.Build) -> builder.BuildRepoReq {
+    let platforms: Vec<builder.Platform> = []
+    for n in b.platforms { if platform_of(n) is .Some(p) { platforms.push(p) } }
+    builder.BuildRepoReq {
+        git_url: "https://forge.ourworld.tf/${b.repo}.git",
+        git_ref: if b.commit.is_empty() { b.git_ref.clone() } else { b.commit.clone() },
+        branch: if is_commit(b.git_ref) { "" } else { b.git_ref.clone() },
+        project_key: b.repo.clone(),
+        cargo: builder.CargoSpec { profile: "release", platforms, locked: true },
+        level: .Some(if b.level == .Test { .Test } else { .Build }),
+        requester: .Some(NAME),
+    }
+}
+
+pub fn is_commit(s: str) -> bool { s.len() == 40 && std.enc.is_lower_hex(s) }
+
+/// Whether this builder can take it now. `Err` says why not.
+pub fn fits(b: buildmaster.build.Build, s: builder.SystemStatus) -> Result<u32, str> {
+    for p in b.platforms { if !s.platforms.contains(p) { return .Err("does not build $p") } }
+    if s.update_pending is .Some(_) { return .Err("waits for its own update") }
+    if s.above_high_watermark { return .Err("has no room on its disk") }
+    let free = s.free_slots ?? (if s.cap > s.running + s.queued { s.cap - s.running - s.queued } else { 0 })
+    if free == 0 { .Err("is busy") } else { .Ok(free) }
+}
+
+/// Gives a waiting build to the builder with the most room.
+priv fn place(b: buildmaster.build.Build) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let best: Option<(buildmaster.builders.Builder, u32)> = .None
+    let why: Vec<str> = []
+    for m in store.all<buildmaster.builders.Builder>()? {
+        if !m.enabled { continue }
+        match (try ask_state(m)) {
+            .Err(f) => why.push("${m.name}: ${f.text}"),
+            .Ok(s) => match fits(b, s) {
+                .Err(no) => why.push("${m.name} $no"),
+                .Ok(free) => if best is .None || (best is .Some((_, most)) && free > most) { best = .Some((m.clone(), free)) },
+            },
+        }
+    }
+    let x = b.clone()
+    let .Some((m, _)) = best else {
+        let text = if why.is_empty() { "there is no builder: add one" } else { std.text.join(why, "; ") }
+        if (x.waits_for ?? "") != text { x.waits_for = .Some(text.clone()); let _ = moved(x)? }
+        return
+    }
+    match (try hand_over(m, order_of(b))) {
+        .Ok(r) => {
+            x.state = .Running
+            x.builder = m.name.clone()
+            x.builder_job = r.job.sid ?? ""
+            x.commit = r.source.commit.clone()
+            x.started_at = .Some(now())
+            x.waits_for = .None
+            if !moved(x)? { take_back_or_say(m, x.builder_job) }
+        },
+        .Err(f) => {
+            // One that does not answer gets another chance; one that says no will say it again.
+            if is_down(f) { x.waits_for = .Some("${m.name}: ${f.text}") } else {
+                x.state = .Failed
+                x.builder = m.name.clone()
+                x.error = .Some(f.text.clone())
+                x.ended_at = .Some(now())
+            }
+            let _ = moved(x)?
+        },
+    }
+}
+
+priv fn files_of(r: builder.BuildResult) -> Vec<buildmaster.build.BuiltFile> {
+    [buildmaster.build.BuiltFile {
+        name: a.name.clone(), platform: a.platform.clone(), bytes: a.size_bytes, sha256: "",
+        drop: if a.packed is .Some(_) { a.packed.clone() } else { a.drop.clone() },
+        pool: .Some("hero_builds"),
+    } for a in r.artifacts]
+}
+
+/// The last words of a failed build, when its builder has them.
+priv fn why_of(r: builder.BuildResult) -> str {
+    if r.build is .Some(b) {
+        if b.report is .Some(rep) && rep.error is .Some(e) && !e.message.is_empty() { return "${if e.code.is_empty() { "" } else { "${e.code}: " }}${e.message}" }
+        if !b.summary.is_empty() { return b.summary.clone() }
+    }
+    "it ended as ${r.job.status}"
+}
+
+priv fn append(file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .Append)?
+    defer { std.sys.Fs.close(move fd) ?? () }
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+/// Ends a build that nobody can say more about.
+priv fn lost(b: buildmaster.build.Build, why: str) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    let x = b.clone()
+    x.state = .Failed
+    x.error = .Some(why.clone())
+    x.ended_at = .Some(now())
+    let _ = moved(x)?
+}
+
+/// Brings one running build up to date. `silent`: since when its builder does not answer.
+priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let sid = b.sid ?? ""
+    let p = Home.places()
+    let x = b.clone()
+    let found = store.having<buildmaster.builders.Builder>([store.word_cell("name", b.builder)])?
+    if found.is_empty() {
+        lost(x, "the builder ${b.builder} was taken off the list")?
+        return
+    }
+    // How far its log was read. The log here may have lines of our own before it.
+    let mark = "${p.folder_of(sid)}/read"
+    let offset = std.num.parse_u64((std.sys.Fs.read_text(mark) ?? "0").trim()) ?? 0
+    let (r, chunk) = match (try look(found[0], b.builder_job, offset)) {
+        .Ok(both) => both,
+        .Err(f) => {
+            let since = silent.lookup(sid) ?? now().secs
+            silent.insert(sid.clone(), since)
+            if is_down(f) && now().secs - since < GONE_AFTER_S { return }
+            lost(x, "${b.builder}: ${f.text}")?
+            return
+        },
+    }
+    let _ = silent.remove(sid)
+    try {
+        std.sys.Fs.make_dir_all(p.folder_of(sid))?
+        if !chunk.text.is_empty() { append(p.log_of(sid), chunk.text)?; std.sys.Fs.write_atomic(mark, std.bytes.of_str("${chunk.next}"))? }
+    } catch { std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" } }
+    if !r.done || !chunk.done { return }
+    x.ended_at = .Some(now())
+    match r.job.status {
+        .Succeeded => { x.state = .Done; x.files = files_of(r) },
+        .Cancelled => { x.state = .Failed; x.error = .Some("${b.builder} says that somebody cancelled it there") },
+        _ => { x.state = .Failed; x.error = .Some(why_of(r)) },
+    }
+    if moved(x)? { tidy(x)? }
+}
+
+/// One look at every Rust build.
+priv fn round(mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")])? { if b.builder != "local" { visit(b, mut silent)? } }
+    for b in store.having<buildmaster.build.Build>([store.word_cell("state", "queued")])? { if b.kind == .Rust { place(b)? } }
+}
+
+/// The worker for Rust, until it is told to stop.
+pub fn follow() needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let silent: Map<str, i64> = Map.new()
+    while (try std.tasks.sleep(std.time.millis(1500))) is .Ok(_) {
+        try { round(mut silent)? } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a Rust build: $text") }
+    }
+}
+
+test "a builder gets a build that it can make, when it has room" {
+    let b = buildmaster.build.Build { repo: "a/b", kind: .Rust, level: .Build, state: .Queued, platforms: ["linux-musl-x86_64"], git_ref: "development" }
+    let s = builder.SystemStatus { platforms: ["linux-musl-x86_64"], cap: 3, running: 1, queued: 1 }
+    assert fits(b, s) == .Ok(1)
+    s.queued = 2
+    assert fits(b, s) == .Err("is busy")
+    s.free_slots = .Some(2)
+    assert fits(b, s) == .Ok(2)
+    s.platforms = ["macos-arm64"]
+    assert fits(b, s) is .Err(_)
+}
+
+test "a builder gets the commit, and the branch it is of" {
+    let b = buildmaster.build.Build { repo: "a/b", kind: .Rust, level: .Test, state: .Queued, git_ref: "development", commit: "ab".repeat(20) }
+    let o = order_of(b)
+    assert o.git_ref == "ab".repeat(20) && o.branch == "development" && o.level == .Some(.Test) && o.cargo.locked
+    b.git_ref = "ab".repeat(20)
+    assert order_of(b).branch == ""
+}
+
+test "builder: each call has the id that hero_builder knows it by" {
+    let all = builder.BuildCalls.Rpc.methods("hero_builder")
+    for m in builder.SystemCalls.Rpc.methods("hero_builder") { all.push(m.clone()) }
+    for x in builder.IDS { assert id_of(all, "hero_builder/${x.0}/${x.1}") == x.2 }
+}
+
+test "sal: each call has the id that hero_system_sal knows it by" {
+    let all = sal.ContainerCalls.Rpc.methods("hero_system_sal")
+    for m in sal.OpCalls.Rpc.methods("hero_system_sal") { all.push(m.clone()) }
+    for x in sal.IDS { assert id_of(all, "hero_system_sal/${x.0}/${x.1}") == x.2 }
+}
+
+priv fn id_of(all: Vec<rpcbin.Method>, full: str) -> str {
+    for m in all { if m.full == full { return std.enc.hex_str(m.id) } }
+    ""
+}

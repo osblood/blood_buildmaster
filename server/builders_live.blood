@@ -1,0 +1,42 @@
+/// The methods of `builders`.
+namespace buildmaster.builders
+
+/// How a builder is, from what it says itself.
+priv fn told(b: Builder, s: builder.SystemStatus) -> BuilderState {
+    BuilderState {
+        name: b.name.clone(), answers: true, commit: s.build_commit.clone(), platforms: s.platforms.clone(), running: s.running, queued: s.queued,
+        free_slots: s.free_slots ?? 0, cpu_cores: s.cpu_cores, free_mb: s.mem_available_mb, disk_mb: s.disk_free_mb,
+    }
+}
+
+priv fn silent(b: Builder, why: str) -> BuilderState { BuilderState { name: b.name.clone(), answers: false, error: .Some(why.clone()) } }
+
+pub layer BuildersApi.Live: BuildersApi needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
+    fn builder_check(name: str) -> BuilderState fails { rpcbin.Fault } {
+        let found = store.having<Builder>([store.word_cell("name", name)])?
+        if found.is_empty() { fail rpcbin.Fault { status: 1, code: -32002, text: "there is no builder $name" } }
+        let b = found[0].clone()
+        let first = ""
+        // The name of its service is part of every call, and it was changed once.
+        let names: Vec<str> = [b.r#service.clone()]
+        for n in buildmaster.BUILDER_NAMES { if n != b.r#service { names.push(n.clone()) } }
+        for n in names {
+            let x = b.clone()
+            x.r#service = n.clone()
+            match (try buildmaster.ask_state(x)) {
+                .Ok(s) => { if n != b.r#service { buildmaster.saved<Builder>(x)? }; return told(x, s) },
+                .Err(f) => if first.is_empty() { first = f.text.clone() },
+            }
+        }
+        silent(b, first)
+    }
+
+    fn builders_state() -> std.Vec<BuilderState> fails { rpcbin.Fault } {
+        let out: Vec<BuilderState> = []
+        for b in store.all<Builder>()? {
+            if !b.enabled { out.push(silent(b, "it is switched off")); continue }
+            out.push(match (try buildmaster.ask_state(b)) { .Ok(s) => told(b, s), .Err(f) => silent(b, f.text) })
+        }
+        out
+    }
+}

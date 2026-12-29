@@ -1,0 +1,24 @@
+# blood_buildmaster.trial — a finished build tried in a fresh container
+
+TrialState = "running" | "passed" | "failed"
+
+# Trial [rootobject]
+# Written by the service only.
+Trial = {
+  build_sid: str @nonblank @index
+  image:     str
+  script:    str
+  state:     TrialState @index
+  exit_code: i32    # -1=did not get that far
+  output:    str    # last 64 KiB
+  container: str    # its name; gone after the trial
+  hero:      str    # router key of the Hero that runs it
+  ended_at?: otime
+}
+
+TrialReq = {
+  build_sid: str    # done, with files that are kept here
+  image:     str = "ubuntu:24.04"
+  script:    str    # for sh; the files are in /build
+  hero?:     str    # 64-hex router key of the Hero whose hero_system_sal runs it; ?=setting BLOOD_BUILDMASTER_TRIAL_HERO
+}

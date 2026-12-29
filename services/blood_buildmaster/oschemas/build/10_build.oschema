@@ -1,0 +1,30 @@
+# A file that a build made
+BuiltFile = {
+  name:     str
+  platform: str
+  bytes:    u64
+  sha256:   str   # ""=in a drop pool
+  drop?:    str   # Rust: 48-hex drop id at the router of the builder
+  pool?:    str
+}
+
+# Build [rootobject]
+# Written by the service only.
+Build = {
+  repo:        str @nonblank @index  # owner/name on the Forge
+  git_ref:     str                   # branch, tag or commit that was asked for
+  commit:      str @index            # 40-hex; ""=not known yet
+  kind:        BuildKind @index
+  level:       BuildLevel @index
+  path:        str                   # book: its folder in the repo; ""=not a book
+  platforms:   [str]                 # rust; []=that of the builder
+  state:       BuildState @index
+  builder:     str @index            # local, or Builder.name; ""=none yet
+  builder_job: str                   # its job there
+  asked_by:    str                   # box, or a router key
+  started_at?: otime
+  ended_at?:   otime
+  error?:      str
+  waits_for?:  str                   # queued: why
+  files:       [BuiltFile]
+}

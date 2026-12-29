@@ -1,0 +1,7 @@
+service BuildersApi {
+  version:     "0.1.0"
+  description: "The builders and how they are doing. Builder rows are changed by an admin."
+
+  builder_check(name: str) -> BuilderState    # asks it now; corrects Builder.service
+  builders_state()         -> [BuilderState]  @readonly  # SLOW; asks all that are enabled
+}

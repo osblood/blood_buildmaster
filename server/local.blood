@@ -1,0 +1,236 @@
+/// Builds on this machine: Blood programs, and books. One at a time, so that two never want the same folder.
+namespace buildmaster
+
+priv const LIB: str = "blood_code/blood_lib"
+priv const SCHEMAS: str = "blood_code/blood_oschema"
+
+/// Whether the Makefile of a repository, or its repo.mk, has this target.
+pub fn has_target(text: str, target: str) -> bool { text.starts_with("$target:") || text.contains("\n$target:") }
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// What a repository is, by the files at its top.
+priv fn kind_of(folder: str) -> buildmaster.build.BuildKind needs { std.sys.Fs } fails { Stopped } {
+    if exists("$folder/workspace.blood") || exists("$folder/package.blood") { return .Blood }
+    if exists("$folder/Cargo.toml") { return .Rust }
+    fail Stopped { text: "it has no workspace.blood, package.blood or Cargo.toml, so nothing says how to build it" }
+}
+
+/// The files that `make` left in target/: programs, and nothing that only helps to make them.
+priv fn programs_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list("$folder/target") ?? [] {
+        let path = "$folder/target/${e.name}"
+        // A link would take a file from elsewhere on this machine.
+        if e.kind != .File { continue }
+        if is_program(path) { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+/// An ELF program, by its first bytes.
+priv fn is_program(path: str) -> bool needs { std.sys.Fs } {
+    let head = std.bytes.Bytes.new()
+    let n = try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close(move fd) ?? ()
+        std.sys.Fs.read_at(fd, 0, 4, mut head)?
+    } catch { std.sys.IoError { .. } => 0 }
+    n == 4 && head.view_of().to_vec() == [127u8, 69, 76, 70].to_vec()
+}
+
+/// Keeps one file with the build.
+priv fn keep(job: Job, from: str, name: str, platform: str) -> buildmaster.build.BuiltFile needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
+    let to = Home.places().files_of(job.sid)
+    try {
+        std.sys.Fs.make_dir_all(to)?
+        let _ = std.sys.Fs.copy_file_with(from, "$to/$name", std.sys.CopyOptions {})?
+        let bytes = std.sys.Fs.stat("$to/$name")?.len
+        let sum = said(to, ["sha256sum", "--", name.clone()])
+        if sum.len() < 64 { fail Stopped { text: "$name has no checksum" } }
+        buildmaster.build.BuiltFile { name: name.clone(), platform: platform.clone(), bytes, sha256: sum[0..64].clone() }
+    } catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" }, Stopped { text } => fail Stopped { text } }
+}
+
+priv fn blood(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
+    let folder = "${job.work}/${name_of(b.repo)}"
+    // The Makefile of a Blood repository looks for these two beside it.
+    if b.repo != LIB { let _ = checkout(job, LIB, "development", true)? }
+    if b.repo != SCHEMAS && exists("$folder/services") { let _ = checkout(job, SCHEMAS, "development", false)? }
+    let text = "${std.sys.Fs.read_text("$folder/Makefile") ?? ""}\n${std.sys.Fs.read_text("$folder/repo.mk") ?? ""}"
+    let settings = ["OSCHEMA_REPO=${job.work}/${name_of(SCHEMAS)}"]
+    let words: Vec<str> = settings.to_vec()
+    // The libraries it was pushed with, not those of today.
+    if exists("$folder/lib.rev") { words.push("LIB_REV=pinned") }
+    if b.level == .Test {
+        if !has_target(text, "test") { step(job, folder, ["blood", "test"])?; return [] }
+        step(job, folder, make(if has_target(text, "check") { "check" } else { "test" }, words))?
+        return []
+    }
+    if has_target(text, "release") { step(job, folder, make("release", words))? }
+    else if has_target(text, "build") { step(job, folder, make("build", words))? }
+    else { fail Stopped { text: "its Makefile has no target `release` or `build`" } }
+    // Its windows, when it has them.
+    for t in ["app", "windows"] { if has_target(text, t) { step(job, folder, make(t, words))? } }
+    let names = programs_in(folder)
+    if names.is_empty() { fail Stopped { text: "make left no program in target/" } }
+    let files: Vec<buildmaster.build.BuiltFile> = []
+    for n in names { files.push(keep(job, "$folder/target/$n", n, "linux-x86_64")?) }
+    files
+}
+
+priv fn make(target: str, words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["make", "--no-print-directory", target.clone()]
+    for w in words { out.push(w.clone()) }
+    out
+}
+
+priv fn book(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
+    let folder = "${job.work}/${name_of(b.repo)}/${b.path}"
+    if !exists(folder) { fail Stopped { text: "${b.repo} has no folder ${b.path}" } }
+    if b.level == .Test { step(job, folder, ["hdocs", "check", folder.clone()])?; return [] }
+    let made = "${job.work}/made"
+    try {
+        if std.sys.Fs.exists(made)? { std.sys.Fs.remove_tree(made)? }
+        std.sys.Fs.make_dir_all(made)?
+    } catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" } }
+    step(job, folder, ["hdocs", "build", folder.clone(), "--format", "ebook,pdf", "--out", made.clone(), "--output-name", "book", "--no-publish", "--keep-source"])?
+    [keep(job, "$made/book-ebook.html", "book.html", "any")?, keep(job, "$made/book.pdf", "book.pdf", "any")?]
+}
+
+/// The next one that is for this machine. `auto` is looked at here, and may turn out to be for a builder.
+priv fn next() -> Option<buildmaster.build.Build> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let best: Option<buildmaster.build.Build> = .None
+    for b in store.having<buildmaster.build.Build>([store.word_cell("state", "queued")])? {
+        if b.kind == .Rust { continue }
+        if best is .Some(x) && older(x.sid ?? "", b.sid ?? "") { continue }
+        best = .Some(b.clone())
+    }
+    best
+}
+
+/// Sids count up.
+pub fn older(a: str, b: str) -> bool { (rpcbin.number_of(a) ?? 0) < (rpcbin.number_of(b) ?? 0) }
+
+/// Writes how far a build is, unless somebody took it back meanwhile. False: it is over.
+pub fn moved(x: buildmaster.build.Build) -> bool needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    try {
+        sql.tx_write() { tx =>
+            provide { sql.InTx(tx.id()) } {
+                let was = store.find<buildmaster.build.Build>(x.sid ?? "")?
+                let goes_on = was is .Some(w) && w.state != .Cancelled
+                if goes_on { let _ = store.set<buildmaster.build.Build>(x)? }
+                goes_on
+            }
+        }?
+    } catch {
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        e => fail store.broken(e),
+    }
+}
+
+/// hero_proc ends all our programs at once, so git or make can be gone before our server knows that it stops.
+priv fn told_to_stop(stopping: std.sync.Atomic<bool>) -> bool needs { std.tasks.Tasks } {
+    for _ in 0..20 {
+        if std.sync.Atomic.load(stopping, .Acquire) || (try std.tasks.sleep(std.time.millis(100))) is .Err(_) { return true }
+    }
+    false
+}
+
+priv fn one(b: buildmaster.build.Build, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let sid = b.sid ?? ""
+    let p = Home.places()
+    let job = Job { sid: sid.clone(), work: "${p.data}/work" }
+    let x = b.clone()
+    x.state = .Running
+    x.builder = "local"
+    x.started_at = .Some(now())
+    x.waits_for = .None
+    if !moved(x)? { return }
+    let out: Result<Vec<buildmaster.build.BuiltFile>, str> = try {
+        std.sys.Fs.make_dir_all(p.folder_of(sid))?
+        x.commit = checkout(job, b.repo, if b.commit.is_empty() { b.git_ref } else { b.commit }, false)?
+        if x.kind == .Auto { x.kind = kind_of("${job.work}/${name_of(b.repo)}")? }
+        if !moved(x)? { return }
+        .Ok(match x.kind {
+            .Blood => blood(x, job)?,
+            .Book => book(x, job)?,
+            // For a builder: [[follow]] takes it from here.
+            _ => {
+                x.state = .Queued
+                x.builder = ""
+                x.started_at = .None
+                let _ = moved(x)?
+                return
+            },
+        })
+    } catch {
+        Stopped { text } => .Err(text),
+        std.sys.IoError { kind, path } => .Err("$path: $kind"),
+        rpcbin.Fault { text, .. } => .Err(text),
+    }
+    // We were told to stop, and that is why it ended: [[recover]] begins it again.
+    if out is .Err(_) && told_to_stop(stopping) { return }
+    x.ended_at = .Some(now())
+    match out {
+        .Ok(files) => { x.state = .Done; x.files = files.clone() },
+        .Err(why) => { x.state = .Failed; x.error = .Some(why.clone()) },
+    }
+    if moved(x)? { tidy(x)? }
+}
+
+/// How many ended builds of the same are kept.
+priv const KEPT: u64 = 5
+
+/// Throws away the oldest builds of the same repository, kind, level and path.
+pub fn tidy(b: buildmaster.build.Build) needs { Home, sql.Db, store.Place, std.sys.Fs } fails { rpcbin.Fault } {
+    let same = [x.clone() for x in store.having<buildmaster.build.Build>([store.word_cell("repo", b.repo)])? if x.ended_at is .Some(_) && x.kind == b.kind && x.level == b.level && x.path == b.path && x.git_ref == b.git_ref]
+    same.sort_by() { m, n => (rpcbin.number_of(n.sid ?? "") ?? 0).cmp(rpcbin.number_of(m.sid ?? "") ?? 0) }
+    let good: u64 = 0
+    let bad: u64 = 0
+    for x in same {
+        if x.state == .Done { good += 1 } else { bad += 1 }
+        if (x.state == .Done && good > KEPT) || (x.state != .Done && bad > KEPT) { gone(x.sid ?? "")? }
+    }
+}
+
+/// The row of a build, with its folder.
+pub fn gone(sid: str) needs { Home, sql.Db, store.Place, std.sys.Fs } fails { rpcbin.Fault } {
+    // Its name goes in a path that is removed.
+    if rpcbin.number_of(sid) is .None { return }
+    try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { let _ = store.delete<buildmaster.build.Build>(sid)? } }? } catch {
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        e => fail store.broken(e),
+    }
+    let folder = Home.places().folder_of(sid)
+    if exists(folder) { std.sys.Fs.remove_tree(folder) ?? () }
+}
+
+/// After a stop in the middle: what ran here begins again. What runs on a builder goes on there.
+pub fn recover() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process } fails { rpcbin.Fault } {
+    for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")])? {
+        if b.builder != "local" { continue }
+        stop_group(b.sid ?? "")
+        let x = b.clone()
+        x.state = .Queued
+        x.builder = ""
+        x.started_at = .None
+        saved(x)?
+    }
+}
+
+/// The worker for this machine, until it is told to stop.
+pub fn work_here(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    while (try std.tasks.sleep(std.time.millis(300))) is .Ok(_) {
+        try { if next()? is .Some(b) { one(b, stopping)? } } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a build here: $text") }
+    }
+}
+
+test "a target is a line of its own" {
+    assert has_target("all:\n\trelease: x\nrelease: gen ## x\n", "release")
+    assert !has_target("all:\n\techo release:\n", "release")
+    assert has_target("app: libs\n", "app") && !has_target("app-run: app\n", "app")
+}
+
+test "an earlier sid is older" { assert older(rpcbin.sid_of(5), rpcbin.sid_of(40)) && !older(rpcbin.sid_of(40), rpcbin.sid_of(5)) }

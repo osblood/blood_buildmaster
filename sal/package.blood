@@ -1,0 +1,2 @@
+/// Calls to hero_system_sal.
+Package { name: "sal", deps: [Dep { name: "rpcbin" }] }

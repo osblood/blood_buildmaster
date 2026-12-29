@@ -1,0 +1,2 @@
+/// Calls to hero_builder.
+Package { name: "builder", deps: [Dep { name: "rpcbin" }] }

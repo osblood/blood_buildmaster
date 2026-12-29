@@ -1,0 +1,6 @@
+service TrialApi {
+  version:     "0.1.0"
+  description: "Run the files of a build in a container that is new and goes away after it."
+
+  trial_start(req: TrialReq) -> Trial   # ASYNC→trial_get; admin
+}

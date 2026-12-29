@@ -1,0 +1,152 @@
+/// The commands of this service. They call the running server, and never open its rows.
+namespace buildmaster
+
+/// `--name value` and `--name`, taken out of the words.
+pub struct Asked { pub words: Vec<str>, pub options: Map<str, str> }
+
+priv const WITH_VALUE: [str; 4] = ["--kind", "--path", "--platform", "--image"]
+priv const ALONE: [str; 3] = ["--test", "--force", "--wait"]
+
+/// `.None`: an option that nobody knows, or one without its value.
+pub fn read_words(args: Vec<str>) -> Option<Asked> {
+    let out = Asked { words: [], options: Map.new() }
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if !a.starts_with("--") { out.words.push(a); continue }
+        if is_one_of(a, ALONE) { let _ = out.options.insert(a, ""); continue }
+        if !is_one_of(a, WITH_VALUE) || i == args.len() { return .None }
+        let _ = out.options.insert(a, args[i].clone())
+        i += 1
+    }
+    .Some(out)
+}
+
+priv fn line_of(b: buildmaster.build.Build) -> str {
+    let what = "${b.repo}${if b.path.is_empty() { "" } else { "/${b.path}" }} ${b.git_ref}"
+    let commit = if b.commit.len() == 40 { b.commit[0..8].clone() } else { "-" }
+    let more = b.error ?? (b.waits_for ?? "")
+    "${b.sid ?? ""}  ${store.word(b.state)}  ${store.word(b.kind)} ${store.word(b.level)}  $what  $commit  ${b.builder}${if more.is_empty() { "" } else { "  ($more)" }}"
+}
+
+/// The log as it comes, until the build ends. True: it is done.
+priv fn show_log(sid: str) -> bool needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let at: u64 = 0
+    loop {
+        let p = buildmaster.build.BuildApi.build_log_read(buildmaster.build.LogRead { build_sid: sid.clone(), offset: at })?
+        std.sys.Stdio.write_out(std.bytes.of_str(p.text)) ?? ()
+        let same = p.next == at
+        at = std.num.max(at, p.next)
+        if p.done { break }
+        if same && (try std.tasks.sleep(std.time.millis(500))) is .Err(_) { break }
+    }
+    let b = buildmaster.build.BuildRows.build_get(sid)?
+    command_line.say(line_of(b))
+    b.state == .Done
+}
+
+priv fn fetch(sid: str, name: str, to: str) needs { buildmaster.build.BuildApi, std.sys.Fs } fails { rpcbin.Fault } {
+    let at: u64 = 0
+    try {
+        let fd = std.sys.Fs.open("$to.part", .Truncate)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        loop {
+            let p = buildmaster.build.BuildApi.build_file_read(buildmaster.build.FileRead { build_sid: sid.clone(), name: name.clone(), offset: at })?
+            std.sys.Fs.write_all(fd, std.enc.base64_decode_vec(p.base64, .Standard)?)?
+            at = p.next
+            if p.done { break }
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: 0, text: "$path: $kind" },
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        e => fail rpcbin.Fault { status: 1, code: 0, text: "it came damaged" },
+    }
+    std.sys.Fs.rename("$to.part", to) catch { std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: 0, text: "$path: $kind" } }
+}
+
+priv fn try_it(sid: str, script: str, image: str) -> u8 needs { buildmaster.trial.TrialApi, buildmaster.trial.TrialRows, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let t = buildmaster.trial.TrialApi.trial_start(buildmaster.trial.TrialReq { build_sid: sid.clone(), image: image.clone(), script: script.clone() })?
+    while t.state == .Running {
+        if (try std.tasks.sleep(std.time.millis(500))) is .Err(_) { return 1 }
+        t = buildmaster.trial.TrialRows.trial_get(t.sid ?? "")?
+    }
+    command_line.say(t.output.trim())
+    command_line.say("trial ${t.sid ?? ""}: ${store.word(t.state)}, exit code ${t.exit_code}")
+    if t.state == .Passed { 0 } else { 1 }
+}
+
+priv fn request(a: Asked) -> Option<buildmaster.build.BuildReq> {
+    let kind: buildmaster.build.BuildKind = match a.options.lookup("--kind") { .None => .Auto, .Some(k) => match k { "blood" => .Blood, "rust" => .Rust, "book" => .Book, "auto" => .Auto, _ => return .None } }
+    .Some(buildmaster.build.BuildReq {
+        repo: a.words[1].clone(), git_ref: if a.words.len() == 3 { a.words[2].clone() } else { "development" }, kind,
+        level: if a.options.contains("--test") { .Test } else { .Build }, path: a.options.lookup("--path"),
+        platforms: if a.options.lookup("--platform") is .Some(p) { [p.clone()] } else { [] }, force: a.options.contains("--force"),
+    })
+}
+
+/// `.None`: no such command.
+priv fn own(args: Vec<str>) -> Option<u8>
+    needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, buildmaster.builders.BuildersApi, buildmaster.builders.BuildersRows, buildmaster.trial.TrialApi, buildmaster.trial.TrialRows, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault }
+{
+    let .Some(a) = read_words(args) else { return .None }
+    let w = a.words.clone()
+    if w.is_empty() { return .None }
+    match (w[0], w.len()) {
+        ("build", 2) | ("build", 3) => {
+            let .Some(req) = request(a) else { return .None }
+            let b = buildmaster.build.BuildApi.build_start(req)?
+            command_line.say(line_of(b))
+            if a.options.contains("--wait") && !show_log(b.sid ?? "")? { return .Some(1) }
+        },
+        ("builds", 1) | ("builds", 2) => {
+            let repo: Option<str> = if w.len() == 2 { .Some(w[1].clone()) } else { .None }
+            for b in buildmaster.build.BuildApi.build_search(buildmaster.build.BuildSearch { repo })? { command_line.say(line_of(b)) }
+        },
+        ("show", 2) => {
+            let b = buildmaster.build.BuildRows.build_get(w[1])?
+            command_line.say(line_of(b))
+            for f in b.files { command_line.say("    ${f.name}  ${f.platform}  ${f.bytes} bytes  ${if f.drop is .Some(d) { "drop $d" } else { f.sha256.clone() }}") }
+        },
+        ("log", 2) => return .Some(if show_log(w[1])? { 0 } else { 1 }),
+        ("cancel", 2) => command_line.say(if buildmaster.build.BuildApi.build_cancel(w[1])? { "cancelled" } else { "it had ended" }),
+        ("remove", 2) => command_line.say(if buildmaster.build.BuildApi.build_remove(w[1])? { "removed" } else { "it was not there" }),
+        ("fetch", 4) => fetch(w[1], w[2], w[3])?,
+        ("try", 3) => return .Some(try_it(w[1], w[2], a.options.lookup("--image") ?? "ubuntu:24.04")?),
+        ("builders", 1) => {
+            for s in buildmaster.builders.BuildersApi.builders_state()? {
+                command_line.say(if s.answers { "${s.name}  ${s.free_slots} free, ${s.running} running, ${s.queued} waiting  ${s.cpu_cores} cores  ${std.text.join(s.platforms, " ")}" } else { "${s.name}  no: ${s.error ?? ""}" })
+            }
+        },
+        ("builder-add", 3) => {
+            let _ = buildmaster.builders.BuildersRows.builder_set(buildmaster.builders.Builder { name: w[1].clone(), hero: w[2].clone() })?
+            let s = buildmaster.builders.BuildersApi.builder_check(w[1])?
+            command_line.say(if s.answers { "${s.name} answers: ${std.text.join(s.platforms, " ")}" } else { "${s.name} is on the list, and does not answer yet: ${s.error ?? ""}" })
+        },
+        ("builder-remove", 2) => {
+            let gone = false
+            for b in buildmaster.builders.BuildersRows.builder_list_full()? { if b.name == w[1] { gone = buildmaster.builders.BuildersRows.builder_delete(b.sid ?? "")? } }
+            command_line.say(if gone { "removed" } else { "it was not there" })
+        },
+        _ => return .None,
+    }
+    .Some(0)
+}
+
+pub fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    try {
+        let peer = command_line.connect(NAME)?
+        defer { command_line.disconnect(peer) ?? () }
+        let code = provide {
+            buildmaster.build.BuildRows.Remote(peer), buildmaster.build.BuildApi.Remote(peer), buildmaster.builders.BuildersRows.Remote(peer),
+            buildmaster.builders.BuildersApi.Remote(peer), buildmaster.trial.TrialRows.Remote(peer), buildmaster.trial.TrialApi.Remote(peer),
+        } { own(args)? }
+        code ?? command_line.wrong_command(NAME)
+    } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+}
+
+test "options are taken out of the words" {
+    let a = read_words(["build", "a/b", "--kind", "rust", "--test"]) ?? Asked { words: [], options: Map.new() }
+    assert a.words == ["build", "a/b"].to_vec() && a.options.lookup("--kind") == .Some("rust") && a.options.contains("--test")
+    assert read_words(["build", "--nonsense"]) is .None && read_words(["build", "--kind"]) is .None
+}

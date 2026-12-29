@@ -1,0 +1,151 @@
+/// The wiring of the service: which layer does which domain, where the rows are, and the
+/// commands that are its own. The standard commands are in the library `command_line`.
+namespace buildmaster
+
+pub const NAME: str = "blood_buildmaster"
+pub const VERSION: str = "0.1.0"
+priv const ABOUT: str = "Builds Blood programs and books here, and Rust programs on the builders"
+
+priv const OWN: str = "
+  build REPO [REF]     build it: owner/name, and a branch, tag or commit (development)
+        --kind blood|rust|book   --path FOLDER (a book)   --platform NAME (Rust)
+        --test (only its tests)  --force (also when it was built)  --wait (show the log)
+  builds [REPO]        the newest builds
+  show SID             one build, with its files
+  log SID              its log, until it ends
+  cancel SID           stop it
+  remove SID           throw it away, with its files
+  fetch SID NAME TO    save a file of a build
+  try SID SCRIPT       run SCRIPT in a new container, with the files in /build
+        --image NAME (ubuntu:24.04)
+  builders             the machines that build Rust, asked now
+  builder-add NAME KEY    a machine, by the key of its router
+  builder-remove NAME     take it off the list
+"
+
+/// `COMMIT` is in `stamp.blood`, which `make` writes.
+priv fn about(carried: rpcbin.Carried) -> command_line.About { command_line.About { name: NAME, version: VERSION, line: ABOUT, commit: COMMIT, own: OWN, carried: carried.clone() } }
+
+/// `<domain>/<method>`.
+priv fn short(full: str) -> str { let parts = full.split("/"); if parts.len() == 3 { "${parts[1]}/${parts[2]}" } else { "" } }
+
+/// Rows that only the workers write, and what would write rows past our rules.
+priv const CLOSED: [str; 4] = ["build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed"]
+
+/// Reading is for everybody whom the router lets in. A build runs the code of others on this machine, so asking for one is for an admin.
+priv fn may_call(m: rpcbin.Method, who: rpcbin.SessionInfo) fails { rpcbin.Fault } {
+    if is_one_of(short(m.full), CLOSED) { fail rpcbin.Fault { status: 4, code: -32054, text: "${m.full}: only the service writes this" } }
+    if !m.reads { who.require_admin()? }
+}
+
+/// Not while it waits for another Hero, or writes in steps of its own.
+priv fn in_transaction(m: rpcbin.Method) -> bool {
+    if m.reads { return false }
+    match short(m.full) { "build/build_cancel" | "build/build_remove" | "builders/builder_check" => false, _ => true }
+}
+
+/// What runs for each call. A call that writes is one transaction: all of it, or nothing.
+priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler needs { Home, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
+        may_call(methods[index], who)?
+        if !in_transaction(methods[index]) { return answer(index, who, params)? }
+        try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { answer(index, who, params)? } }? } catch {
+            rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+            rpcbin.Malformed { what } => fail rpcbin.Malformed { what },
+            e => fail store.broken(e),
+        }
+    }
+    fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
+}
+
+/// Every domain with the layer that does its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
+priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { Home, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault, rpcbin.Malformed } {
+    provide { rpcbin.Caller.Is(who) } {
+        provide {
+            buildmaster.build.BuildRows.Stored, buildmaster.build.BuildApi.Live,
+            buildmaster.builders.BuildersRows.Stored, buildmaster.builders.BuildersApi.Live,
+            buildmaster.trial.TrialRows.Stored, buildmaster.trial.TrialApi.Live,
+        } { rpc_dispatch(index, who, params)? }
+    }
+}
+
+priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
+    needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+{
+    let bus = rpcbin.Bus.new()
+    defer rpcbin.Bus.close(move bus)
+    provide { App(server.methods) } { rpcbin.serve_until_told(server, bus, watch) }
+}
+
+/// Ends the program that a build runs here, and the next one if it just began that, until its worker has stopped.
+priv fn stop_all(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.tasks.Tasks } {
+    while std.sync.Atomic.load(stopping, .Acquire) {
+        for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")]) ?? [] { if b.builder == "local" { stop_group(b.sid ?? "") } }
+        std.tasks.sleep(std.time.millis(100)) ?? ()
+    }
+}
+
+/// The server, with its workers: this machine, the builders, the trials, and the one that brings the rows to the disk.
+priv fn run(server: rpcbin.Server) -> u8
+    needs { Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError, rpcbin.Fault }
+{
+    recover()?
+    let stopping = std.sync.Atomic.new(false)
+    let watch = rpcbin.stop_signals()?
+    let code: u8 = scope {
+        let disk = fork { store.keep_on_disk() }
+        let here = fork { work_here(stopping) }
+        let far = fork { follow() }
+        let trials = fork { buildmaster.trial.work() }
+        let code = listen(server, watch)
+        // What runs here ends with us, and begins again at the next start.
+        std.sync.Atomic.store(stopping, true, .Release)
+        let killer = fork { stop_all(stopping) }
+        std.tasks.Task.cancel(move here)
+        std.sync.Atomic.store(stopping, false, .Release)
+        let _ = std.tasks.Task.join(move killer)
+        std.tasks.Task.cancel(move far)
+        std.tasks.Task.cancel(move trials)
+        std.tasks.Task.cancel(move disk)
+        code
+    }
+    std.sys.Signals.close(move watch) ?? ()
+    code
+}
+
+/// `--server`: opens the rows and serves until it is told to stop.
+priv fn serve(about: command_line.About) -> u8
+    needs { std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+{
+    let home = std.sys.Env.var("HOME") ?? ""
+    let folder = "${std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"}/$NAME"
+    let file = "$folder/$NAME.sqlite"
+    let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
+    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: said("/", ["lab", "secrets", "get", "BLOOD_BUILDMASTER_TRIAL_HERO"]) }
+    try {
+        std.sys.Fs.make_dir_all("$folder/builds")?
+        provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0), Home.At(places) } {
+            store.make_tables()?
+            buildmaster.build.open_rows()?
+            buildmaster.builders.open_rows()?
+            buildmaster.trial.open_rows()?
+            run(server)?
+        }
+    } catch {
+        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("$file: $text"); 1 },
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$NAME: $path: $kind"); 1 },
+        e => { std.sys.Stdio.eprintln("$file: $e"); 1 },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        // All of services/NAME is in this program: see gen/carried.blood.
+        let about = about(provide { Inside } { carried() })
+        // First the standard commands: none of them opens the rows or makes a file.
+        if command_line.standard(about, args) is .Some(code) { return code }
+        if args == ["--server"] { provide { std.sys.Signals.Live } { serve(about) } } else { call(args) }
+    }
+}

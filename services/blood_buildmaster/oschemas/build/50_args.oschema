@@ -1,0 +1,46 @@
+BuildReq = {
+  repo:      str
+  git_ref:   str = "development"
+  kind:      BuildKind = "auto"
+  level:     BuildLevel = "build"
+  path?:     str    # book: folder with booklet.toml or pages, rel: repo root
+  platforms: [str]  # rust, e.g. linux-musl-x86_64; []=that of the builder
+  force:     bool   # false=gives back a queued or running build of the same, and a done one of the same 40-hex commit
+}
+
+BuildSearch = {
+  repo?:  str
+  kind?:  BuildKind
+  state?: BuildState
+  limit:  u32 = 50  # max 500
+}
+
+LogRead = {
+  build_sid: str
+  offset:    u64   # bytes
+}
+
+LogPart = {
+  text: str   # max 256 KiB
+  next: u64
+  done: bool  # ended, and nothing after next
+}
+
+FileRead = {
+  build_sid: str
+  name:      str
+  offset:    u64
+}
+
+FilePart = {
+  base64: str   # max 512 KiB of the file
+  next:   u64
+  done:   bool
+}
+
+QueueState = {
+  local_running:   u32
+  local_waiting:   u32
+  builder_running: u32
+  builder_waiting: u32
+}
