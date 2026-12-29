@@ -26,7 +26,7 @@ blood_buildmaster try <sid> '/build/blood_publisher --info'
 
 ## How it works
 
-- **One build at a time here.** The checkout is `$PATH_VAR/blood_buildmaster/work/<repo>`, with `blood_lib` and `blood_oschema` beside it, as a Blood Makefile wants them. It builds with the libraries named in `lib.rev`.
+- **One Blood build and one book at a time here**, each in a folder of its own under `$PATH_VAR/blood_buildmaster/work`. Beside a Blood repository lie `blood_lib`, `blood_oschema` and, for a window, `poraui`, as its Makefile wants them. `lab` is not in the PATH of a build, so a Makefile cannot pull in the real checkouts. It builds with the libraries named in `lib.rev`.
 - **Files** are in `$PATH_VAR/blood_buildmaster/builds/<sid>/files`, and the log beside them. Of each repository, branch and kind the last 5 good builds stay, and the last 5 others.
 - **A stop in the middle loses nothing.** What was built here begins again; what runs on a builder goes on there, and is followed again.
 - **A Rust build** leaves its files in the drop pool of its builder; the build says under which id.

@@ -9,14 +9,15 @@ pub struct Job { pub sid: str, pub work: str }
 
 priv const LIMIT_NS: u64 = 5_400_000_000_000
 /// Git asks for a name and a password; the token is on no command line and in no file.
-priv const LOGIN: str = "!f() { echo username=x; echo \"password=$$(lab secrets get FORGE_TOKEN)\"; }; f"
+priv fn login(p: Places) -> str { "!f() { echo username=x; echo \"password=$$(PATH=\"$$PATH:${p.home}/.local/bin:${p.home}/hero/bin\" lab secrets get FORGE_TOKEN)\"; }; f" }
 
 /// What a build gets from us: none of our settings, and no token. Git asks for that when it needs one.
 priv fn plain_env(p: Places, work: str) -> Vec<str> {
     [
         "HOME=${p.home}", "USER=${p.user}", "LANG=C.UTF-8", "TERM=dumb", "PATH_CODE=$work",
-        "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=", "GIT_CONFIG_KEY_1=credential.helper", "GIT_CONFIG_VALUE_1=$LOGIN",
-        "PATH=${p.home}/.local/blood:${p.home}/hero/bin:${p.home}/.local/bin:${p.home}/.cargo/bin:/usr/local/bin:/usr/bin:/bin",
+        "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=", "GIT_CONFIG_KEY_1=credential.helper", "GIT_CONFIG_VALUE_1=${login(p)}",
+        // Without ~/hero/bin and ~/.local/bin: with `lab` a Makefile would pull in our real checkouts.
+        "PATH=${p.home}/.local/blood:/usr/local/bin:/usr/bin:/bin",
     ]
 }
 
@@ -72,9 +73,11 @@ pub fn checkout(job: Job, repo: str, git_ref: str, whole: bool) -> str needs { H
     std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$folder: $kind" } }
     let url = "https://forge.ourworld.tf/$repo.git"
     step(job, folder, ["git", "init", "-q"])?
+    // A script of the repository may fetch another branch of it.
+    step(job, folder, ["git", "config", "remote.origin.url", url.clone()])?
     let fetch: Vec<str> = ["git", "fetch", "-q", "--no-tags"]
     if !whole { fetch.push("--depth=1") }
-    fetch.push(url)
+    fetch.push("origin")
     fetch.push(git_ref.clone())
     step(job, folder, fetch) catch { Stopped { text } => fail Stopped { text: if text.ends_with(" 128") { "the Forge gives no $repo at $git_ref: it is not there, or we may not read it" } else { text } } }
     step(job, folder, ["git", "checkout", "-q", "--force", "--detach", "FETCH_HEAD"])?
@@ -111,5 +114,5 @@ test "what goes to git is a name and no option or way out" {
 
 test "a build sees no token of ours" {
     let p = Places { data: "/d", home: "/h", user: "u", router: rpcbin.Peer { service: "", path: "", session: [] }, trial_hero: "" }
-    for e in plain_env(p, "/w") { assert !e.contains("TOKEN=") }
+    for e in plain_env(p, "/w") { assert !e.contains("TOKEN=") && !(e.starts_with("PATH=") && (e.contains("/hero/bin") || e.contains(".local/bin"))) }
 }

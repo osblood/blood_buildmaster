@@ -1,11 +1,16 @@
-/// Builds on this machine: Blood programs, and books. One at a time, so that two never want the same folder.
+/// Builds on this machine: Blood programs, and books. One of each at a time, each in a folder of its own, so that a book
+/// does not wait for a long build and two never want the same folder.
 namespace buildmaster
 
 priv const LIB: str = "blood_code/blood_lib"
 priv const SCHEMAS: str = "blood_code/blood_oschema"
+priv const WINDOWS: str = "blood_code/poraui"
 
 /// Whether the Makefile of a repository, or its repo.mk, has this target.
 pub fn has_target(text: str, target: str) -> bool { text.starts_with("$target:") || text.contains("\n$target:") }
+
+/// Whether a workspace takes the libraries for windows, which are not in blood_lib.
+pub fn needs_windows(workspace: str) -> bool { workspace.contains("\"lib/poraui") || workspace.contains("\"lib/hero_core\"") || workspace.contains("\"lib/hero\"") }
 
 priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 
@@ -16,14 +21,14 @@ priv fn kind_of(folder: str) -> buildmaster.build.BuildKind needs { std.sys.Fs }
     fail Stopped { text: "it has no workspace.blood, package.blood or Cargo.toml, so nothing says how to build it" }
 }
 
-/// The files that `make` left in target/: programs, and nothing that only helps to make them.
+/// The programs that `make` left in target/ or target/bin/, by their path in target/.
 priv fn programs_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
-    for e in std.sys.Fs.list("$folder/target") ?? [] {
-        let path = "$folder/target/${e.name}"
-        // A link would take a file from elsewhere on this machine.
-        if e.kind != .File { continue }
-        if is_program(path) { out.push(e.name.clone()) }
+    for sub in ["", "bin/"] {
+        for e in std.sys.Fs.list("$folder/target/$sub") ?? [] {
+            // A link would take a file from elsewhere on this machine.
+            if e.kind == .File && is_program("$folder/target/$sub${e.name}") { out.push("$sub${e.name}") }
+        }
     }
     out.sort()
     out
@@ -55,9 +60,10 @@ priv fn keep(job: Job, from: str, name: str, platform: str) -> buildmaster.build
 
 priv fn blood(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
     let folder = "${job.work}/${name_of(b.repo)}"
-    // The Makefile of a Blood repository looks for these two beside it.
+    // The Makefile of a Blood repository looks for these beside it.
     if b.repo != LIB { let _ = checkout(job, LIB, "development", true)? }
     if b.repo != SCHEMAS && exists("$folder/services") { let _ = checkout(job, SCHEMAS, "development", false)? }
+    if needs_windows(std.sys.Fs.read_text("$folder/workspace.blood") ?? "") { let _ = checkout(job, WINDOWS, "development", false)? }
     let text = "${std.sys.Fs.read_text("$folder/Makefile") ?? ""}\n${std.sys.Fs.read_text("$folder/repo.mk") ?? ""}"
     let settings = ["OSCHEMA_REPO=${job.work}/${name_of(SCHEMAS)}"]
     let words: Vec<str> = settings.to_vec()
@@ -76,7 +82,7 @@ priv fn blood(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.Bui
     let names = programs_in(folder)
     if names.is_empty() { fail Stopped { text: "make left no program in target/" } }
     let files: Vec<buildmaster.build.BuiltFile> = []
-    for n in names { files.push(keep(job, "$folder/target/$n", n, "linux-x86_64")?) }
+    for n in names { files.push(keep(job, "$folder/target/$n", name_of(n), "linux-x86_64")?) }
     files
 }
 
@@ -89,21 +95,21 @@ priv fn make(target: str, words: Vec<str>) -> Vec<str> {
 priv fn book(b: buildmaster.build.Build, job: Job) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
     let folder = "${job.work}/${name_of(b.repo)}/${b.path}"
     if !exists(folder) { fail Stopped { text: "${b.repo} has no folder ${b.path}" } }
-    if b.level == .Test { step(job, folder, ["hdocs", "check", folder.clone()])?; return [] }
+    if b.level == .Test { step(job, folder, ["${Home.places().home}/hero/bin/hdocs", "check", folder.clone()])?; return [] }
     let made = "${job.work}/made"
     try {
         if std.sys.Fs.exists(made)? { std.sys.Fs.remove_tree(made)? }
         std.sys.Fs.make_dir_all(made)?
     } catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" } }
-    step(job, folder, ["hdocs", "build", folder.clone(), "--format", "ebook,pdf", "--out", made.clone(), "--output-name", "book", "--no-publish", "--keep-source"])?
+    step(job, folder, ["${Home.places().home}/hero/bin/hdocs", "build", folder.clone(), "--format", "ebook,pdf", "--out", made.clone(), "--output-name", "book", "--no-publish", "--keep-source"])?
     [keep(job, "$made/book-ebook.html", "book.html", "any")?, keep(job, "$made/book.pdf", "book.pdf", "any")?]
 }
 
-/// The next one that is for this machine. `auto` is looked at here, and may turn out to be for a builder.
-priv fn next() -> Option<buildmaster.build.Build> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+/// The next one that is for this machine, a book or another. `auto` is looked at here, and may turn out to be for a builder.
+priv fn next(books: bool) -> Option<buildmaster.build.Build> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
     let best: Option<buildmaster.build.Build> = .None
     for b in store.having<buildmaster.build.Build>([store.word_cell("state", "queued")])? {
-        if b.kind == .Rust { continue }
+        if b.kind == .Rust || (b.kind == .Book) != books { continue }
         if best is .Some(x) && older(x.sid ?? "", b.sid ?? "") { continue }
         best = .Some(b.clone())
     }
@@ -141,7 +147,7 @@ priv fn told_to_stop(stopping: std.sync.Atomic<bool>) -> bool needs { std.tasks.
 priv fn one(b: buildmaster.build.Build, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
     let sid = b.sid ?? ""
     let p = Home.places()
-    let job = Job { sid: sid.clone(), work: "${p.data}/work" }
+    let job = Job { sid: sid.clone(), work: "${p.data}/work/${if b.kind == .Book { "books" } else { "programs" }}" }
     let x = b.clone()
     x.state = .Running
     x.builder = "local"
@@ -220,10 +226,10 @@ pub fn recover() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, s
     }
 }
 
-/// The worker for this machine, until it is told to stop.
-pub fn work_here(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+/// The worker for this machine that makes the books, or the one for all others, until it is told to stop.
+pub fn work_here(books: bool, stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     while (try std.tasks.sleep(std.time.millis(300))) is .Ok(_) {
-        try { if next()? is .Some(b) { one(b, stopping)? } } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a build here: $text") }
+        try { if next(books)? is .Some(b) { one(b, stopping)? } } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a build here: $text") }
     }
 }
 
@@ -231,6 +237,21 @@ test "a target is a line of its own" {
     assert has_target("all:\n\trelease: x\nrelease: gen ## x\n", "release")
     assert !has_target("all:\n\techo release:\n", "release")
     assert has_target("app: libs\n", "app") && !has_target("app-run: app\n", "app")
+}
+
+test "a repository with a window needs its libraries" {
+    assert needs_windows("members: [\"lib/rpcbin\", \"lib/poraui_core\"]") && needs_windows("[\"lib/hero\"]") && !needs_windows("[\"lib/rpcbin\", \"lib/store\"]")
+}
+
+test "programs are found in target and in target/bin, and nothing else is" {
+    provide { std.sys.MemFs } {
+        let elf = [127u8, 69, 76, 70, 2]
+        for d in ["/r/target/bin", "/r/target/lib"] { std.sys.Fs.make_dir_all(d) ?? () }
+        for f in ["/r/target/one", "/r/target/bin/two", "/r/target/lib/no"] { std.sys.Fs.write_atomic(f, elf) ?? () }
+        std.sys.Fs.write_atomic("/r/target/note.txt", std.bytes.of_str("text")) ?? ()
+        assert programs_in("/r") == ["bin/two", "one"].to_vec()
+        assert programs_in("/nowhere").is_empty()
+    }
 }
 
 test "an earlier sid is older" { assert older(rpcbin.sid_of(5), rpcbin.sid_of(40)) && !older(rpcbin.sid_of(40), rpcbin.sid_of(5)) }

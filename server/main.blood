@@ -95,7 +95,8 @@ priv fn run(server: rpcbin.Server) -> u8
     let watch = rpcbin.stop_signals()?
     let code: u8 = scope {
         let disk = fork { store.keep_on_disk() }
-        let here = fork { work_here(stopping) }
+        let here = fork { work_here(false, stopping) }
+        let books = fork { work_here(true, stopping) }
         let far = fork { follow() }
         let trials = fork { buildmaster.trial.work() }
         let code = listen(server, watch)
@@ -103,6 +104,7 @@ priv fn run(server: rpcbin.Server) -> u8
         std.sync.Atomic.store(stopping, true, .Release)
         let killer = fork { stop_all(stopping) }
         std.tasks.Task.cancel(move here)
+        std.tasks.Task.cancel(move books)
         std.sync.Atomic.store(stopping, false, .Release)
         let _ = std.tasks.Task.join(move killer)
         std.tasks.Task.cancel(move far)
