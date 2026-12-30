@@ -69,6 +69,8 @@ pub fn order_of(b: buildmaster.build.Build) -> builder.BuildRepoReq {
         cargo: builder.CargoSpec { profile: "release", platforms, locked: true },
         level: .Some(if b.level == .Test { .Test } else { .Build }),
         requester: .Some(NAME),
+        // Who is content with an earlier one was given it before this build was made.
+        coalesce: .Some(false),
     }
 }
 
