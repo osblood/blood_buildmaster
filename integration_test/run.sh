@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # The installed program as a real service, under hero_proc and with the real hero_router. First: make run.
-# It builds a small Blood repository and a book for real. With a builder on the list it also makes a Rust
-# build, and with BLOOD_BUILDMASTER_TRIAL_HERO set it tries a program in a container. What it made is removed again.
+# It has a small Blood repository and a Rust one built by a builder, so one must be on the list, and makes a book here; with BLOOD_BUILDMASTER_TRIAL_HERO set it tries a program in a container. What it made is removed again.
 set -euo pipefail
 name=blood_buildmaster
 bin=${PATH_BIN:-$HOME/hero/bin}/$name
@@ -30,7 +29,7 @@ s=$(start blood_code/test_not_there); sids+=("$s")
 image=$(lab secrets get BLOOD_BUILDMASTER_BUILD_IMAGE 2>/dev/null || true)
 box() { docker ps -a --format '{{.Names}}' | grep -x "blood_buildmaster_build_$1" || true; }
 echo "- cancel${image:+, in a container}"
-s=$(start "$BLOOD"); sids+=("$s")
+s=$(start "${BOOK% *}" --path "${BOOK#* }"); sids+=("$s")
 for _ in $(seq 100); do [ "$(state "$s")" = running ] && break; sleep 0.1; done
 if [ -n "$image" ]; then
     for _ in $(seq 300); do [ -n "$(box "$s")" ] && docker exec "blood_buildmaster_build_$s" true 2>/dev/null && break; sleep 0.1; done
@@ -43,29 +42,23 @@ fi
 [ "$(state "$s")" = cancelled ] || fail "$s was not cancelled"
 [ -z "$image" ] || [ -z "$(box "$s")" ] || fail "the container of $s is still there"
 
-echo "- a stop in the middle, and Blood"
-s=$(start "$BLOOD"); sids+=("$s"); blood=$s
-for _ in $(seq 100); do [ "$(state "$s")" = running ] && break; sleep 0.1; done
+"$bin" builders | grep -q free || fail "no builder answers: builder-add"
+echo "- a stop in the middle: of Blood and Rust on a builder, and of a book here"
+s=$(start "$BLOOD" --kind blood); sids+=("$s"); blood=$s
+s=$(start "$RUST" --kind rust); sids+=("$s"); rust=$s
+s=$(start "${BOOK% *}" --path "${BOOK#* }"); sids+=("$s"); book=$s
+for s in "$blood" "$rust" "$book"; do for _ in $(seq 300); do [ "$(state "$s")" = running ] && break; sleep 0.1; done; done
 sleep 1
 "$bin" --stop >/dev/null
 [ ! -e "$socket" ] || fail "a stopped server left its socket"
 [ "$(code --status)" = 3 ] || fail "--status of a stopped service is not 3"
 "$bin" --start >/dev/null
-[ "$(code log "$s")" = 0 ] || fail "$s: $("$bin" show "$s")"
-program=$("$bin" show "$s" | awk '$2 == "linux-x86_64" {print $1; exit}')
-[ -n "$program" ] || fail "$s left no program"
-
-echo "- a book"
-s=$(start "${BOOK% *}" --path "${BOOK#* }"); sids+=("$s")
-[ "$(code log "$s")" = 0 ] || fail "$s: $("$bin" show "$s")"
-"$bin" show "$s" | grep -q book.pdf || fail "$s left no pdf"
-
-if "$bin" builders | grep -q free; then
-    echo "- Rust, on a builder"
-    s=$(start "$RUST" --kind rust); sids+=("$s")
-    [ "$(code log "$s")" = 0 ] || fail "$s: $("$bin" show "$s")"
-    "$bin" show "$s" | grep -q 'drop ' || fail "$s left no program"
-else echo "- Rust: SKIPPED, no builder answers"; fi
+for s in "$blood" "$rust" "$book"; do [ "$(code log "$s")" = 0 ] || fail "$s: $("$bin" show "$s")"; done
+[ "$("$bin" show "$blood" | head -1 | grep -c '  local')" = 0 ] || fail "$blood was built here, not on a builder"
+program=$("$bin" show "$blood" | awk '$2 == "linux-x86_64" {print $1; exit}')
+[ -n "$program" ] || fail "$blood left no program"
+"$bin" show "$rust" | grep -q 'drop ' || fail "$rust left no program"
+"$bin" show "$book" | grep -q book.pdf || fail "$book left no pdf"
 
 if [ -n "$(lab secrets get BLOOD_BUILDMASTER_TRIAL_HERO 2>/dev/null || true)" ]; then
     echo "- a trial in a container"

@@ -2,7 +2,7 @@
 
 name        = "blood_buildmaster"
 display     = "Blood Build Master"
-description = "Builds Blood programs and books here, and Rust programs on the builders."
+description = "Has Blood and Rust programs built by the builders, and builds books here."
 status      = "construction"
 forge_org   = "blood_code"
 forge_repo  = "blood_buildmaster"
@@ -13,7 +13,7 @@ name = "blood_buildmaster"
 # The code is in server/. hero_router looks for the schemas here, in `oschema`, a link to `oschemas`.
 path = "services/blood_buildmaster"
 display = "Blood Build Master"
-description = "Builds Blood programs and books here, and Rust programs on the builders."
+description = "Has Blood and Rust programs built by the builders, and builds books here."
 version = "0.1.0"
 status = "construction"
 prefix = ""

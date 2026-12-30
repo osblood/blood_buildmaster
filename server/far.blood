@@ -198,7 +198,7 @@ priv fn brought(b: buildmaster.build.Build, files: Vec<buildmaster.build.BuiltFi
 priv fn why_of(r: builder.BuildResult) -> str {
     if r.build is .Some(b) {
         if b.report is .Some(rep) && rep.error is .Some(e) && !e.message.is_empty() { return "${if e.code.is_empty() { "" } else { "${e.code}: " }}${e.message}" }
-        if !b.summary.is_empty() { return b.summary.clone() }
+        if !b.summary.trim().is_empty() { return b.summary.trim().clone() }
     }
     "it ended as ${r.job.status}"
 }

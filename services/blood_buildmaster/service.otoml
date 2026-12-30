@@ -2,7 +2,7 @@ O:
 format      = "hero.service/1"
 name        = "blood_buildmaster"
 title       = "Blood Build Master"
-line        = "Builds Blood programs and books here, and Rust programs on the builders"
+line        = "Has Blood and Rust programs built by the builders, and builds books here"
 description = "Takes a request for a build and keeps its log and its files. Blood and books are built on this machine, Rust on a builder through hero_router. A finished build can be tried in a fresh container."
 status      = "construction"
 tags        = ["build"]

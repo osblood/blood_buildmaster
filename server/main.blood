@@ -4,7 +4,7 @@ namespace buildmaster
 
 pub const NAME: str = "blood_buildmaster"
 pub const VERSION: str = "0.1.0"
-priv const ABOUT: str = "Builds Blood programs and books here, and Rust programs on the builders"
+priv const ABOUT: str = "Has Blood and Rust programs built by the builders, and builds books here"
 
 priv const OWN: str = "
   build REPO [REF]     build it: owner/name, and a branch, tag or commit (development)
@@ -18,7 +18,7 @@ priv const OWN: str = "
   fetch SID NAME TO    save a file of a build
   try SID SCRIPT       run SCRIPT in a new container, with the files in /build
         --image NAME (ubuntu:24.04)
-  builders             the machines that build Rust, asked now
+  builders             the machines that build, asked now
   builder-add NAME KEY    a machine, by the key of its router
   builder-remove NAME     take it off the list
   tags                 the groups of repositories
