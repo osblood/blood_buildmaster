@@ -30,11 +30,11 @@ priv fn line_of(b: buildmaster.build.Build) -> str {
     "${b.sid ?? ""}  ${store.word(b.state)}  ${store.word(b.kind)} ${store.word(b.level)}  $what  $commit  ${b.builder}${if more.is_empty() { "" } else { "  ($more)" }}"
 }
 
-/// The log as it comes, until the build ends. True: it is done.
-priv fn show_log(sid: str) -> bool needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
-    let at: u64 = 0
+/// The log from `at` on, as it comes, until the build ends. True: it is done.
+priv fn log_from(sid: str, mut at: u64, mut tries: u64) -> bool needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
     loop {
         let p = buildmaster.build.BuildApi.build_log_read(buildmaster.build.LogRead { build_sid: sid.clone(), offset: at })?
+        tries = 0
         std.sys.Stdio.write_out(std.bytes.of_str(p.text)) ?? ()
         let same = p.next == at
         at = std.num.max(at, p.next)
@@ -44,6 +44,38 @@ priv fn show_log(sid: str) -> bool needs { buildmaster.build.BuildApi, buildmast
     let b = buildmaster.build.BuildRows.build_get(sid)?
     command_line.say(line_of(b))
     b.state == .Done
+}
+
+/// A session that nobody knows (hero_router was started again), or nobody there: that passes. Any other failure is an answer.
+priv fn passes(f: rpcbin.Fault) -> bool { f.status == 3 || f.status == 8 }
+
+/// How often it asks again, a second apart, before it gives up.
+priv const TRIES: u64 = 60
+
+/// The log, until the build ends. A build takes longer than a restart of hero_router or of this service, so then it opens
+/// a new session and goes on where it was. True: it is done.
+priv fn show_log(sid: str) -> bool needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, std.sys.Net, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let at: u64 = 0
+    let tries: u64 = 0
+    let r = try log_from(sid, mut at, mut tries)
+    loop {
+        match r {
+            .Ok(done) => return done,
+            .Err(f) => {
+                if !passes(f) || tries >= TRIES { fail f.clone() }
+                tries += 1
+            },
+        }
+        if (try std.tasks.sleep(std.time.millis(1000))) is .Err(_) { return false }
+        r = try log_again(sid, mut at, mut tries)
+    }
+}
+
+/// With a session of its own.
+priv fn log_again(sid: str, mut at: u64, mut tries: u64) -> bool needs { std.sys.Net, std.sys.Env, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let peer = command_line.connect(NAME)?
+    defer { command_line.disconnect(peer) ?? () }
+    provide { buildmaster.build.BuildApi.Remote(peer), buildmaster.build.BuildRows.Remote(peer) } { log_from(sid, mut at, mut tries)? }
 }
 
 priv fn fetch(sid: str, name: str, to: str) needs { buildmaster.build.BuildApi, std.sys.Fs } fails { rpcbin.Fault } {
@@ -207,7 +239,7 @@ priv fn more(a: Asked) -> Option<u8>
 /// `.None`: no such command.
 priv fn own(args: Vec<str>) -> Option<u8>
     needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, buildmaster.builders.BuildersApi, buildmaster.builders.BuildersRows, buildmaster.trial.TrialApi, buildmaster.trial.TrialRows,
-        buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault }
+        buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault }
 {
     let .Some(a) = read_words(args) else { return .None }
     let w = a.words.clone()
@@ -271,4 +303,9 @@ test "options are taken out of the words" {
     let a = read_words(["build", "a/b", "--kind", "rust", "--test"]) ?? Asked { words: [], options: Map.new() }
     assert a.words == ["build", "a/b"].to_vec() && a.options.lookup("--kind") == .Some("rust") && a.options.contains("--test")
     assert read_words(["build", "--nonsense"]) is .None && read_words(["build", "--kind"]) is .None
+}
+
+test "a log goes on after a restart of the router or the service, and not after a no" {
+    assert passes(rpcbin.Fault { status: 3, code: -32053, text: "no such session" }) && passes(rpcbin.Fault { status: 8, code: -32058, text: "it does not answer" })
+    assert !passes(rpcbin.Fault { status: 4, code: -32054, text: "not allowed" }) && !passes(rpcbin.Fault { status: 1, code: 0, text: "no such build" })
 }
