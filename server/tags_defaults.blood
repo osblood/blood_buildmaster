@@ -70,7 +70,6 @@ repo lhumina_code/hero_communicator_ui person
 repo lhumina_code/hero_db core platform
 repo lhumina_code/hero_desktop core
 repo lhumina_code/hero_doc_editor office
-repo lhumina_code/hero_doc_generator core
 repo lhumina_code/hero_forge_client lib
 repo lhumina_code/hero_foundry platform
 repo lhumina_code/hero_indexer platform
