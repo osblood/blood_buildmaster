@@ -1,0 +1,6 @@
+service StatsApi {
+  version:     "0.1.0"
+  description: "How many builds went well, and how long they took."
+
+  stats_summary(req: StatsReq) -> StatsSummary  @readonly
+}

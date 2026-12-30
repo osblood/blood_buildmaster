@@ -1,0 +1,26 @@
+# blood_buildmaster.tags — names for groups of repositories
+
+# RepoTags [rootobject]
+RepoTags = {
+  repo: str @nonblank @index @unique  # owner/name on the Forge
+  tags: [str]                         # small letters, digits, _ and -; max 32 each
+}
+
+TagCount = {
+  tag:   str
+  about: str    # ""=nobody described it
+  repos: [str]
+}
+
+TagBuildReq = {
+  tag:     str
+  git_ref: str = "development"
+  test:    bool   # its tests, not its files
+  force:   bool   # also when it was built
+}
+
+TagBuilt = {
+  repo:      str
+  build_sid: str    # ""=refused
+  error?:    str
+}

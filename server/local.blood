@@ -2,7 +2,7 @@
 /// does not wait for a long build and two never want the same folder.
 namespace buildmaster
 
-priv const LIB: str = "blood_code/blood_lib"
+pub const LIB: str = "blood_code/blood_lib"
 priv const SCHEMAS: str = "blood_code/blood_oschema"
 priv const WINDOWS: str = "blood_code/poraui"
 
@@ -129,7 +129,7 @@ pub fn moved(x: buildmaster.build.Build) -> bool needs { sql.Db, store.Place, st
             provide { sql.InTx(tx.id()) } {
                 let was = store.find<buildmaster.build.Build>(x.sid ?? "")?
                 let goes_on = was is .Some(w) && w.state != .Cancelled
-                if goes_on { let _ = store.set<buildmaster.build.Build>(x)? }
+                if goes_on { let _ = store.set<buildmaster.build.Build>(x)?; buildmaster.stats.count(x)? }
                 goes_on
             }
         }?

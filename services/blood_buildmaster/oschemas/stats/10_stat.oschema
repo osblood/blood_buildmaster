@@ -1,0 +1,41 @@
+# blood_buildmaster.stats — how the builds went
+
+# BuildStat [rootobject]
+# One ended build; stays 90 days, also when the build itself is removed. Written by the service only.
+BuildStat = {
+  build:    str @index @unique
+  repo:     str @index
+  git_ref:  str
+  kind:     str    # blood | rust | book
+  level:    str    # build | test
+  builder:  str    # local, or a builder; ""=never placed
+  state:    str    # done | failed | cancelled
+  queued_s: u64
+  ran_s:    u64    # 0=never started
+  ended:    otime
+}
+
+StatsReq = {
+  hours: u32 = 24    # max 2160
+  repo?: str
+}
+
+StatsGroup = {
+  name:      str
+  total:     u32
+  done:      u32
+  failed:    u32
+  cancelled: u32
+  ran_p50_s: u64    # half of the done ones took at most this
+  ran_p95_s: u64
+}
+
+StatsSummary = {
+  all:         StatsGroup
+  queued_p50_s: u64
+  queued_p95_s: u64
+  per_repo:    [StatsGroup]    # most builds first
+  per_builder: [StatsGroup]
+  waiting:     u32             # now
+  running:     u32             # now
+}

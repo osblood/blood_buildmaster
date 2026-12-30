@@ -1,0 +1,18 @@
+/// The rules of `promotion` that its schema cannot say.
+namespace buildmaster.promotion
+
+impl store.Rules for Promotion {}
+
+pub fn channel_of(name: str) -> Channel { match name { "integration" => .Integration, "main" => .Main, _ => .Development } }
+
+/// All steps, channel by channel.
+pub fn plan(repos: Vec<str>, from: Channel, to: Channel) -> Vec<PromotionStep> {
+    let out: Vec<PromotionStep> = []
+    for (a, b) in buildmaster.hops(store.word(from), store.word(to)) { for r in repos { out.push(PromotionStep { repo: r.clone(), source: channel_of(a), target: channel_of(b), state: .Waiting }) } }
+    out
+}
+
+test "two channels up is all repositories to the first, and then to the second" {
+    let s = plan(["a/b", "a/c"], .Development, .Main)
+    assert s.len() == 4 && s[1].repo == "a/c" && s[1].target == .Integration && s[2].repo == "a/b" && s[2].source == .Integration && s[2].target == .Main
+}

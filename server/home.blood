@@ -13,6 +13,8 @@ pub struct Places {
     /// The image that builds run in, or "": then they run here as our own user.
     pub build_image: str,
     pub is_root: bool,
+    /// The router that has the drop pool: its key, or "" for our own.
+    pub pool_hero: str = "",
 }
 
 pub fn Places.folder_of(p: Places, build_sid: str) -> str { "${p.data}/builds/$build_sid" }

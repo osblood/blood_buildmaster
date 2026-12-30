@@ -41,19 +41,38 @@ blood_buildmaster try <sid> '/build/blood_publisher --info'
 make release image                                        # image: as an account that may use docker; it says its name
 sudo install -m755 target/blood_buildmaster ~/hero/bin/hdocs /root/hero/bin/     # hdocs: only for books
 # then, in a login shell of root (`sudo su -`):
-printf %s blood_build:0.0.26-ui1 | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
+printf %s blood_build:0.0.26-ui1-rust1.99 | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
 printf %s local | lab secrets set BLOOD_BUILDMASTER_TRIAL_HERO
 blood_buildmaster --start && blood_buildmaster builder-add ledger local
 ```
 
-After a new version of Blood or of the UI libraries in `blood_lib`: `make image` again, and set the new name.
+After a new version of Blood, of Rust or of the UI libraries in `blood_lib`: `make image` again, and set the new name.
 
 A builder must have `rpc_bin.sock` (`hero_rust_builder` `1f4a7bf` has it, `97b3dd1` of 2026-12-24 does not), and its router must let ours in. One without it gives `no answer in 10 s`.
 
+## Groups, channels, locks and the pool
+
+```bash
+blood_buildmaster tags-defaults                           # the groups that hero_build_master begins with
+blood_buildmaster tag blood_code/blood_office apps,locks  # the tags of a repository
+blood_buildmaster tag-build core                          # build all repositories with a tag
+blood_buildmaster promote development integration --tag apps --dry-run
+blood_buildmaster locks --tag locks --dry-run             # what is behind
+blood_buildmaster stats 168                               # how the builds of a week went
+blood_buildmaster pool                                    # who may write in the drop pool of the builds
+```
+
+- **A promotion** goes from `development` to `integration` to `main`, one at a time. First it looks at all repositories: each is merged in a copy of our own, and when one cannot be, none is moved. Then, what others build on first: it is merged, the Hero dependencies in its `Cargo.toml` are pointed at the new channel, its locks follow, and the commit is signed. That very commit is built and tested on a branch of its own (`promotion_<sid>_gate`, gone afterwards), and only then pushed. The first one that fails stops the rest; what was moved before it stays.
+- **A lock run** moves `Cargo.lock` to the newest commits of the Hero dependencies, and `lib.rev` to that of `blood_lib`. Other versions stay as they are, and a dependency in which only locks changed does not count. It builds and tests, and pushes. One that fails does not stop the others.
+- **No push is ever forced.** When a branch moved meanwhile, the Forge refuses it: start it again.
+- **It pushes only with a token of its own.** Without `BLOOD_BUILDMASTER_PUSH_TOKEN`, `BLOOD_BUILDMASTER_PUSH_NAME` and `BLOOD_BUILDMASTER_PUSH_EMAIL` only `--dry-run` works. `blood_buildmaster push-setup` says what is missing, and gives the public key that signs our commits: register it at that Forge account.
+- **Nothing starts by itself**, unless `BLOOD_BUILDMASTER_LOCKS_EVERY_MIN` is set: then the repositories with the tag `locks` get a lock run that often. Leave it off for repositories whose locks the farm moves already.
+- **The pool** is the one of our own router, or of the Hero in `BLOOD_BUILDMASTER_POOL_HERO`. That router decides whether we may.
+
 ## What it leaves out
 
-The Rust build master (`hero_build_master`) also promotes channels, moves `Cargo.lock` files, copies the Forge, tags, counts and manages the pool. None of that is here: this one builds.
+The Rust build master (`hero_build_master`) also passes on the whole API of the Forge (users, issues, pull requests), serves the files of each branch to browsers, and updates the builders. None of that is here. A promotion here opens no pull request: it pushes, so a branch that only takes pull requests refuses it.
 
 ## Work on it
 
-`make check` before a push, `make test-integration` against the service that runs here. The clients of the builder and of the SAL are made from their schemas by `make clients`; a unit test compares every method id.
+`make check` before a push, `make test-integration` against the service that runs here, and `integration_test/moves.sh` for promotions and locks: that one makes a private repository `test_buildmaster_moves` in your Forge account and deletes it again. The clients of the builder and of the SAL are made from their schemas by `make clients`; a unit test compares every method id.

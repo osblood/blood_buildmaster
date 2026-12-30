@@ -1,0 +1,83 @@
+/// The methods of `tags`.
+namespace buildmaster.tags
+
+/// The repositories with a tag.
+pub fn repos_with(tag: str) -> Vec<str> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let out = [x.repo.clone() for x in store.all<RepoTags>()? if x.tags.contains(tag)]
+    out.sort()
+    out
+}
+
+/// Those that are named, and those with the tag; each once.
+pub fn chosen(repos: Vec<str>, tag: Option<str>) -> Vec<str> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let out: Vec<str> = []
+    let all = repos.clone()
+    if tag is .Some(t) && !t.is_empty() {
+        let more = repos_with(t)?
+        if more.is_empty() { fail store.refused("no repository has the tag $t") }
+        for r in more { all.push(r.clone()) }
+    }
+    for r in all {
+        if !buildmaster.is_repo(r) { fail store.refused("`$r` is not `owner/name` of the Forge") }
+        if !out.contains(r) { out.push(r.clone()) }
+    }
+    if out.is_empty() { fail store.refused("repos: at least one, or a tag") }
+    out
+}
+
+/// The lines of the defaults: `about TAG TEXT` and `repo OWNER/NAME TAG ..`.
+priv fn known(what: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for l in DEFAULTS.split("\n") {
+        let .Ok(line) = (try std.text.split_once(l, " ")) else { continue }
+        if line.before != what { continue }
+        let .Ok(pair) = (try std.text.split_once(line.after, " ")) else { continue }
+        out.push((pair.before.clone(), pair.after.clone()))
+    }
+    out
+}
+
+pub layer TagsApi.Live: TagsApi needs { rpcbin.Caller, sql.Db, store.Place, std.sys.Clock } {
+    fn tag_list() -> std.Vec<TagCount> fails { rpcbin.Fault } {
+        let about: Map<str, str> = Map.new()
+        for (t, text) in known("about") { let _ = about.insert(t.clone(), text.clone()) }
+        let names: Vec<str> = []
+        for x in store.all<RepoTags>()? { for t in x.tags { if !names.contains(t) { names.push(t.clone()) } } }
+        names.sort()
+        let out: Vec<TagCount> = []
+        for n in names { let repos = repos_with(n)?; out.push(TagCount { tag: n.clone(), about: about.lookup(n) ?? "", repos }) }
+        out
+    }
+
+    fn tags_defaults_apply() -> u32 fails { rpcbin.Fault } {
+        let new: u32 = 0
+        let rows = store.all<RepoTags>()?
+        for (repo, tags) in known("repo") {
+            let row = RepoTags { repo: repo.clone(), tags: [] }
+            for x in rows { if x.repo == repo { row = x.clone() } }
+            let before = row.tags.len()
+            for t in tags.split(" ") { if !row.tags.contains(t) { row.tags.push(t.clone()) } }
+            if row.tags.len() == before { continue }
+            new += (row.tags.len() - before).to_u32()
+            let _ = store.set<RepoTags>(row)?
+        }
+        new
+    }
+
+    fn tag_build(req: TagBuildReq) -> std.Vec<TagBuilt> fails { rpcbin.Fault } {
+        let who = rpcbin.Caller.who().router_key ?? "box"
+        let out: Vec<TagBuilt> = []
+        for repo in chosen([], .Some(req.tag.clone()))? {
+            let ask = buildmaster.build.BuildReq { repo: repo.clone(), git_ref: req.git_ref.clone(), level: if req.test { .Test } else { .Build }, force: req.force }
+            out.push(match (try buildmaster.build.begin(ask, who)) { .Ok(b) => TagBuilt { repo: repo.clone(), build_sid: (b.sid ?? "").clone() }, .Err(f) => TagBuilt { repo: repo.clone(), build_sid: "", error: .Some(f.text.clone()) } })
+        }
+        out
+    }
+}
+
+test "the defaults are tags of repositories, and each tag is described" {
+    let about = [t.clone() for (t, _) in known("about")]
+    let repos = known("repo")
+    assert repos.len() > 10 && about.contains("core")
+    for (r, tags) in repos { assert buildmaster.is_repo(r); for t in tags.split(" ") { assert is_tag(t) && about.contains(t) } }
+}

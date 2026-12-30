@@ -1,0 +1,4 @@
+/// The rules of `locks` that its schema cannot say.
+namespace buildmaster.locks
+
+impl store.Rules for LockRun {}

@@ -1,0 +1,303 @@
+/// What a promotion and a lock run do with a repository: a working copy of our own, one signed commit, its builds, and a
+/// push that is never forced. Git runs here with a token that may push; what a repository brings along runs only in its builds.
+namespace buildmaster
+
+/// The longest that we wait for the builds of one commit.
+priv const GATE_S: i64 = 21_600
+
+/// The settings of the one who pushes.
+pub struct Pusher { pub name: str, pub email: str }
+
+/// The folder with the log, the note that it was cancelled and the copy for cargo has a name like `promotion_0101`.
+pub fn job_of(p: Places, what: str, sid: str, may_push: bool) -> Job {
+    Job { sid: "${what}_$sid", work: "${p.work_of(false).replace("/programs", "/moves")}", book: false, token: if may_push { PUSH_TOKEN } else { "FORGE_TOKEN" } }
+}
+
+priv fn cancel_file(p: Places, job_sid: str) -> str { "${p.folder_of(job_sid)}/cancelled" }
+
+/// Notes that somebody wants it to end. The worker sees that before its next step.
+pub fn cancel_job(what: str, sid: str) needs { Home, std.sys.Fs } fails { rpcbin.Fault } {
+    let p = Home.places()
+    try { std.sys.Fs.make_dir_all(p.folder_of("${what}_$sid"))?; std.sys.Fs.write_atomic(cancel_file(p, "${what}_$sid"), std.bytes.of_str("1"))? } catch {
+        std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" },
+    }
+}
+
+pub const CANCELLED: str = "it was cancelled"
+
+pub fn go_on(job: Job) needs { Home, std.sys.Fs } fails { Stopped } { if std.sys.Fs.exists(cancel_file(Home.places(), job.sid)) ?? false { fail Stopped { text: CANCELLED } } }
+
+/// A line in the log. Without room for it the work itself goes on.
+pub fn note(job: Job, line: str) needs { Home, std.sys.Fs } { append(Home.places().log_of(job.sid), "$line\n") ?? () }
+
+priv fn key_file(p: Places) -> str { "${p.data}/keys/push" }
+
+/// Our key to sign commits with; made at its first use. The public half.
+pub fn signing_key() -> str needs { Home, std.sys.Fs, std.sys.Process } fails { Stopped } {
+    let file = key_file(Home.places())
+    if !(std.sys.Fs.exists(file) ?? false) {
+        std.sys.Fs.make_dir_all("${Home.places().data}/keys") catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" } }
+        let _ = said("/", ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", NAME, "-f", file.clone()])
+    }
+    let text = text_of("$file.pub")?
+    text.trim().clone()
+}
+
+/// Who signs. Without the token nothing may be pushed, and then nothing is begun.
+pub fn pusher() -> Pusher needs { Home, std.sys.Process } fails { Stopped } {
+    let home = Home.places().home
+    if setting(home, PUSH_TOKEN).is_empty() { fail Stopped { text: "the setting $PUSH_TOKEN is not there: the token of the Forge account that may push" } }
+    let name = setting(home, "BLOOD_BUILDMASTER_PUSH_NAME")
+    let email = setting(home, "BLOOD_BUILDMASTER_PUSH_EMAIL")
+    if name.is_empty() || email.is_empty() { fail Stopped { text: "the settings BLOOD_BUILDMASTER_PUSH_NAME and BLOOD_BUILDMASTER_PUSH_EMAIL say who commits, and are not both there" } }
+    Pusher { name, email }
+}
+
+pub fn folder_of_copy(repo: str) -> str needs { Home } { "${Home.places().data}/copies/${repo.replace("/", "__")}" }
+
+/// Our own copy of a repository, with all its branches as they are on the Forge now.
+pub fn copy_of(job: Job, repo: str) -> str needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    let folder = folder_of_copy(repo)
+    if !(std.sys.Fs.exists("$folder/.git") ?? false) {
+        std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { kind, path } => fail Stopped { text: "$path: $kind" } }
+        step(job, folder, ["git", "init", "-q"])?
+        step(job, folder, ["git", "config", "remote.origin.url", "https://forge.ourworld.tf/$repo.git"])?
+    }
+    // A copy that was left in the middle of a merge is made clean by the next checkout.
+    step(job, folder, ["git", "fetch", "-q", "--prune", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*"]) catch {
+        Stopped { text } => fail Stopped { text: if text.ends_with(" 128") { "the Forge gives no $repo: it is not there, or we may not read it" } else { text } },
+    }
+    folder
+}
+
+/// The newest commit of a branch, or "".
+pub fn head_of(folder: str, branch: str) -> str needs { std.sys.Process } { said(folder, ["git", "rev-parse", "-q", "--verify", "refs/remotes/origin/$branch^{commit}"]) }
+
+/// Whether all of `a` is in `b`.
+priv fn is_in(folder: str, a: str, b: str) -> bool needs { std.sys.Process } { said(folder, ["git", "merge-base", a.clone(), b.clone()]) == a }
+
+pub fn clean_at(job: Job, folder: str, commit: str) needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    step(job, folder, ["git", "checkout", "-q", "--force", "--detach", commit.clone()])?
+    step(job, folder, ["git", "clean", "-ffdxq"])?
+}
+
+priv fn tracked(folder: str, name: str) -> Vec<str> needs { std.sys.Process } {
+    [f.clone() for f in said(folder, ["git", "ls-files", "--", name.clone(), "**/$name"]).split("\n") if !f.is_empty()]
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Stopped } { std.sys.Fs.read_text(path) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$path: $kind" }, _ => fail Stopped { text: "$path is not text" } } }
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Stopped } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$path: $kind" } } }
+
+/// The repositories that this one builds on, by its manifests; for Blood that is blood_lib.
+pub fn builds_on(folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
+    let out: Vec<str> = []
+    for m in tracked(folder, "Cargo.toml") { let (_, slugs) = repinned(text_of("$folder/$m")?, ""); for s in slugs { if !out.contains(s) { out.push(s.clone()) } } }
+    if std.sys.Fs.exists("$folder/lib.rev") ?? false { out.push(LIB.clone()) }
+    out
+}
+
+/// Points the Hero dependencies of every manifest at `branch`; which files changed.
+priv fn repin(folder: str, branch: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
+    let out: Vec<str> = []
+    for m in tracked(folder, "Cargo.toml") {
+        let was = text_of("$folder/$m")?
+        let (new, _) = repinned(was, branch)
+        if new != was { write("$folder/$m", new)?; out.push(m.clone()) }
+    }
+    out
+}
+
+/// After a merge that stopped: a lock follows its manifest, so ours is as good; and a manifest where the target only has
+/// other branches in it gets ours too, because those are written again. Anything else is for a person.
+priv fn settle(job: Job, folder: str, target: str) needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    let open = [f.clone() for f in said(folder, ["git", "diff", "--name-only", "--diff-filter=U"]).split("\n") if !f.is_empty()]
+    if open.is_empty() { fail Stopped { text: "git could not merge, and names no file" } }
+    let bad: Vec<str> = []
+    for f in open {
+        let lock = f == "Cargo.lock" || f.ends_with("/Cargo.lock")
+        let same = if f == "Cargo.toml" || f.ends_with("/Cargo.toml") {
+            let (base, _) = repinned(said(folder, ["git", "show", ":1:$f"]), target)
+            let (theirs, _) = repinned(said(folder, ["git", "show", ":3:$f"]), target)
+            !base.is_empty() && base == theirs
+        } else { false }
+        if !lock && !same { bad.push(f.clone()); continue }
+        step(job, folder, ["git", "checkout", "-q", "--ours", "--", f.clone()])?
+        step(job, folder, ["git", "add", "--", f.clone()])?
+    }
+    if !bad.is_empty() { fail Stopped { text: "it does not merge with $target: ${std.text.join(bad, ", ")}" } }
+}
+
+/// Moves what the locks take from Hero repositories to the heads of their branches. What moved, one line each.
+/// `heads`: what is known already of `owner/name branch`; a head that this run pushed is in it.
+pub fn move_locks(job: Job, folder: str, repo: str, mut heads: Map<str, str>) -> Vec<str> needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
+    let moved: Vec<str> = []
+    let old_lib = (std.sys.Fs.read_text("$folder/lib.rev") ?? "").trim().clone()
+    if is_commit(old_lib) && repo != LIB {
+        let new = newest(job, LIB, "development", mut heads)?
+        if new != old_lib { write("$folder/lib.rev", "$new\n")?; moved.push("$LIB ${old_lib[0..7]} -> ${new[0..7]}") }
+    }
+    // Cargo gets a copy: what it writes there is only taken over when it is a lock.
+    let copy = "${job.work}/${name_of(repo)}"
+    let ready = false
+    for lock in tracked(folder, "Cargo.lock") {
+        let l = read_lock(text_of("$folder/$lock")?)
+        if !l.held_by.is_empty() { fail Stopped { text: "$lock takes crates of ${std.text.join(l.held_by, ", ")}, which builds on ours itself: this one is moved by hand" } }
+        let words: Vec<str> = ["update", "--manifest-path", "$copy/${lock[..lock.len() - 4]}toml"]
+        let here: Vec<str> = []
+        for x in l.hero {
+            let new = newest(job, x.slug, x.branch, mut heads)?
+            if new == x.commit || !differs(x.slug, x.commit, new) { continue }
+            for c in x.crates { words.push("-p"); words.push(c.clone()) }
+            here.push("${x.slug} ${x.commit[0..7]} -> ${new[0..7]}")
+        }
+        if here.is_empty() { continue }
+        go_on(job)?
+        if !ready {
+            step(job, "/", ["rm", "-rf", "--one-file-system", "--", job.work.clone()])?
+            step(job, "/", ["mkdir", "-p", "--", job.work.clone()])?
+            step(job, folder, ["git", "add", "-A"])?
+            step(job, folder, ["git", "checkout-index", "-a", "-f", "--prefix=$copy/"])?
+            ready = true
+        }
+        cargo(job, words)?
+        if said("/", ["stat", "-c", "%F", "$copy/$lock"]) != "regular file" { fail Stopped { text: "cargo left no $lock" } }
+        let new = text_of("$copy/$lock")?
+        if new == text_of("$folder/$lock")? { continue }
+        write("$folder/$lock", new)?
+        for h in here { if !moved.contains(h) { moved.push(h.clone()) } }
+    }
+    moved
+}
+
+/// The head of a branch of a repository on the Forge.
+priv fn newest(job: Job, repo: str, branch: str, mut heads: Map<str, str>) -> str needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    if heads.lookup("$repo $branch") is .Some(h) { return h.clone() }
+    let h = head_of(copy_of(job, repo)?, branch)
+    if h.is_empty() { fail Stopped { text: "it takes $repo from the branch $branch, which is not there" } }
+    let _ = heads.insert("$repo $branch", h.clone())
+    h
+}
+
+/// Whether two commits differ in more than lock files, which cargo does not read in a dependency. Without this every run
+/// would find the commits of the run before it, for ever.
+priv fn differs(repo: str, a: str, b: str) -> bool needs { Home, std.sys.Process } {
+    if !is_commit(a) || !is_commit(b) { return true }
+    let folder = folder_of_copy(repo)
+    // One that git does not know is another one.
+    if said(folder, ["git", "cat-file", "-t", a.clone()]) != "commit" || said(folder, ["git", "cat-file", "-t", b.clone()]) != "commit" { return true }
+    !only_locks(said(folder, ["git", "diff", "--name-only", "--no-renames", a.clone(), b.clone(), "--"]))
+}
+
+/// Cargo only reads and resolves here: it runs nothing of the repository. It stands outside of it, because a repository
+/// can bring settings for cargo. For a private dependency its git asks for our token, the one that only reads.
+priv fn cargo(job: Job, words: Vec<str>) needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
+    let p = Home.places()
+    let reads = Job { sid: job.sid.clone(), work: job.work.clone(), book: false }
+    let line: Vec<str> = if p.build_image.is_empty() {
+        ["env", "CARGO_HOME=${p.home}/hero/rust/cargo", "RUSTUP_HOME=${p.home}/hero/rust/rustup", "CARGO_NET_GIT_FETCH_WITH_CLI=true", "${p.home}/hero/rust/cargo/bin/cargo"]
+    } else { ["cargo"] }
+    for w in words { line.push(w.clone()) }
+    let env: Map<str, str> = Map.new()
+    let _ = env.insert("CARGO_NET_GIT_FETCH_WITH_CLI", "true")
+    let _ = env.insert("GIT_CONFIG_COUNT", "1")
+    let _ = env.insert("GIT_CONFIG_KEY_0", "credential.https://forge.ourworld.tf/.helper")
+    let _ = env.insert("GIT_CONFIG_VALUE_0", "!f() { echo username=x; echo \"password=$$FORGE_READ\"; }; f")
+    let _ = env.insert("FORGE_READ", setting(p.home, "FORGE_TOKEN"))
+    run_step_with(reads, "/", line, env)?
+}
+
+/// One signed commit of all that is changed. `.None`: nothing is.
+pub fn commit_all(job: Job, folder: str, who: Pusher, message: str) -> Option<str> needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    step(job, folder, ["git", "add", "-A"])?
+    let merging = std.sys.Fs.exists("$folder/.git/MERGE_HEAD") ?? false
+    if !merging && said(folder, ["git", "status", "--porcelain"]).is_empty() { return .None }
+    let _ = signing_key()?
+    step(job, folder, ["git", "-c", "user.name=${who.name}", "-c", "user.email=${who.email}", "-c", "gpg.format=ssh", "-c", "user.signingkey=${key_file(Home.places())}", "commit", "-q", "-S", "--no-verify", "-m", message.clone()])?
+    .Some(said(folder, ["git", "rev-parse", "HEAD"]))
+}
+
+/// The commit that `target` gets, or `.None` when it has all of `source`. Nothing is pushed.
+pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher) -> Option<str> needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
+    let folder = copy_of(job, repo)?
+    let from = head_of(folder, source)
+    let to = head_of(folder, target)
+    if from.is_empty() { fail Stopped { text: "it has no branch $source" } }
+    if !to.is_empty() && is_in(folder, from, to) { return .None }
+    clean_at(job, folder, from)?
+    if !to.is_empty() && !is_in(folder, to, from) {
+        let merge: Vec<str> = ["git", "-c", "user.name=${who.name}", "-c", "user.email=${who.email}", "merge", "-q", "--no-ff", "--no-commit", to.clone()]
+        if (try step(job, folder, merge)) is .Err(_) { settle(job, folder, target)? }
+    }
+    let _ = repin(folder, target)?
+    for d in builds_on(folder)? { if is_hero_repo(d) && head_of(copy_of(job, d)?, target).is_empty() { fail Stopped { text: "it builds on $d, which has no branch $target: promote that first" } } }
+    let heads: Map<str, str> = Map.new()
+    // For Blood the commit of blood_lib goes along as it was tested.
+    if !(std.sys.Fs.exists("$folder/lib.rev") ?? false) { for m in move_locks(job, folder, repo, mut heads)? { note(job, "lock: $m") } }
+    let made = commit_all(job, folder, who, "promote $source to $target\n\nBy $NAME, ${job.sid}.")?
+    .Some(made ?? from)
+}
+
+/// Builds and tests a commit of ours on a branch of its own, which is gone afterwards. Its builds, when all are good.
+pub fn gate(job: Job, repo: str, folder: str, commit: str) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
+    let kind = if there("$folder/workspace.blood") || there("$folder/package.blood") { buildmaster.build.BuildKind.Blood } else if there("$folder/Cargo.toml") { buildmaster.build.BuildKind.Rust } else {
+        note(job, "$repo has nothing to build")
+        return []
+    }
+    let branch = "${job.sid}_gate"
+    step(job, folder, ["git", "push", "-q", "origin", "$commit:refs/heads/$branch"])?
+    let out = try gate_on(job, repo, branch, commit, kind)
+    // Also after a failure; one that stays is only a name.
+    if (try step(job, folder, ["git", "push", "-q", "origin", "--delete", "refs/heads/$branch"])) is .Err(e) { note(job, "$branch stays on the Forge: ${e.text}") }
+    match out { .Ok(all) => all, .Err(e) => fail e }
+}
+
+priv fn gate_on(job: Job, repo: str, branch: str, commit: str, kind: buildmaster.build.BuildKind) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
+    let asked: Vec<str> = []
+    for level in [buildmaster.build.BuildLevel.Build, buildmaster.build.BuildLevel.Test] {
+        let b = buildmaster.build.Build { repo: repo.clone(), git_ref: branch.clone(), commit: commit.clone(), kind, level, state: .Queued, asked_by: job.sid.clone() }
+        let sid = put_row(b) catch { rpcbin.Fault { text, .. } => fail Stopped { text } }
+        note(job, "$repo: ${store.word(level)} is $sid")
+        asked.push(sid)
+    }
+    let since = now().secs
+    loop {
+        let open = false
+        for sid in asked {
+            let b = (store.find<buildmaster.build.Build>(sid) catch { rpcbin.Fault { text, .. } => fail Stopped { text } }) ?? (fail Stopped { text: "the build $sid was removed" })
+            if b.ended_at is .None { open = true } else if b.state != .Done { give_up(asked); fail Stopped { text: "the ${store.word(b.level)} $sid: ${b.error ?? store.word(b.state)}" } }
+        }
+        if !open { return asked }
+        if (try go_on(job)) is .Err(e) { give_up(asked); fail e }
+        if now().secs - since > GATE_S { give_up(asked); fail Stopped { text: "its builds were not ready after ${GATE_S / 3600} hours" } }
+        if (try std.tasks.sleep(std.time.millis(1000))) is .Err(_) { fail Stopped { text: STOPPING } }
+    }
+}
+
+/// The service itself stops; [[recover_moves]] says so in the row at the next start.
+pub const STOPPING: str = "the service was stopped in the middle; what was pushed before stays: start it again"
+
+priv fn give_up(asked: Vec<str>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    for sid in asked { if (try buildmaster.build.cancel(sid)) is .Err(f) { std.sys.Stdio.eprintln("cancel $sid: ${f.text}") } }
+}
+
+priv fn put_row(b: buildmaster.build.Build) -> str needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { store.set<buildmaster.build.Build>(b)? } }? } catch {
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        e => fail store.broken(e),
+    }
+}
+
+/// Moves a branch to our commit. The Forge refuses it when the branch has something that the commit has not.
+pub fn push(job: Job, folder: str, commit: str, branch: str) needs { Home, std.sys.Process, std.sys.Fs } fails { Stopped } {
+    step(job, folder, ["git", "push", "-q", "origin", "$commit:refs/heads/$branch"]) catch { Stopped { .. } => fail Stopped { text: "the Forge did not take the push to $branch: it moved meanwhile, or the account may not push there (see the log)" } }
+}
+
+/// The worker for promotions and lock runs: one at a time, because both use the copies.
+pub fn move_things() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let every = std.num.parse_i64(setting(Home.places().home, "BLOOD_BUILDMASTER_LOCKS_EVERY_MIN")) ?? 0
+    let last = now().secs
+    while (try std.tasks.sleep(std.time.millis(700))) is .Ok(_) {
+        try { buildmaster.promotion.turn()?; buildmaster.locks.turn(every, mut last)? } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a promotion or a lock run: $text") }
+    }
+}

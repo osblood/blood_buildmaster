@@ -1,0 +1,131 @@
+/// The methods of `locks`, and the worker that does one run at a time.
+namespace buildmaster.locks
+
+priv const WHAT: str = "locks"
+
+pub fn run_of(repos: Vec<str>, branch: str, dry_run: bool, asked_by: str) -> LockRun fails { rpcbin.Fault } {
+    if !buildmaster.is_one_of(branch, buildmaster.CHANNELS) { fail store.refused("branch: development, integration or main") }
+    LockRun { branch: branch.clone(), dry_run, state: .Queued, asked_by: asked_by.clone(), rows: [LockRow { repo: r.clone(), state: .Waiting } for r in repos] }
+}
+
+pub layer LocksApi.Live: LocksApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    fn lock_start(req: LockReq) -> LockRun fails { rpcbin.Fault } {
+        let run = run_of(buildmaster.tags.chosen(req.repos, req.tag)?, req.branch, req.dry_run, rpcbin.Caller.who().router_key ?? "box")?
+        if !req.dry_run { let _ = buildmaster.pusher() catch { buildmaster.Stopped { text } => fail store.refused(text) } }
+        store.put<LockRun>(run)?
+    }
+
+    fn lock_cancel(run_sid: str) -> bool fails { rpcbin.Fault } {
+        if store.get<LockRun>(run_sid)?.ended_at is .Some(_) { return false }
+        buildmaster.cancel_job(WHAT, run_sid)?
+        true
+    }
+}
+
+/// One repository: its locks moved, built and tested, and pushed.
+priv fn row(mut r: LockRow, run: LockRun, job: buildmaster.Job, who: buildmaster.Pusher, mut heads: Map<str, str>)
+    needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { buildmaster.Stopped }
+{
+    let folder = buildmaster.copy_of(job, r.repo)?
+    let head = buildmaster.head_of(folder, run.branch)
+    if head.is_empty() { r.state = .Skipped; r.error = .Some("it has no branch ${run.branch}"); return }
+    r.commit = head.clone()
+    buildmaster.clean_at(job, folder, head)?
+    r.moved = buildmaster.move_locks(job, folder, r.repo, mut heads)?
+    if r.moved.is_empty() { r.state = .Current; return }
+    if run.dry_run { r.state = .Behind; return }
+    let text = "chore(locks): move dependencies to their newest commits\n\n${std.text.join(["- $m" for m in r.moved], "\n")}\n\nBy ${buildmaster.NAME}, ${job.sid}."
+    let .Some(commit) = buildmaster.commit_all(job, folder, who, text)? else { r.state = .Current; return }
+    let _ = buildmaster.gate(job, r.repo, folder, commit)?
+    buildmaster.go_on(job)?
+    buildmaster.push(job, folder, commit, run.branch)?
+    let _ = heads.insert("${r.repo} ${run.branch}", commit.clone())
+    r.commit = commit
+    r.state = .Updated
+}
+
+/// All rows, what others build on first. One that fails does not stop the others.
+priv fn rows(mut x: LockRun, job: buildmaster.Job, who: buildmaster.Pusher)
+    needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { buildmaster.Stopped, rpcbin.Fault }
+{
+    let deps: Map<str, Vec<str>> = Map.new()
+    for r in x.rows {
+        buildmaster.go_on(job)?
+        // What is wrong with it is said when its turn comes.
+        let on: Vec<str> = try {
+            let folder = buildmaster.copy_of(job, r.repo)?
+            let head = buildmaster.head_of(folder, x.branch)
+            if head.is_empty() { [] } else { buildmaster.clean_at(job, folder, head)?; buildmaster.builds_on(folder)? }
+        } catch { buildmaster.Stopped { .. } => [] }
+        let _ = deps.insert(r.repo.clone(), on)
+    }
+    let names: Vec<str> = [r.repo.clone() for r in x.rows]
+    let sorted = buildmaster.in_order(names, deps)
+    x.rows = [LockRow { repo: n.clone(), state: .Waiting } for n in sorted]
+    let heads: Map<str, str> = Map.new()
+    let bad: u64 = 0
+    for i in 0..x.rows.len() {
+        buildmaster.go_on(job)?
+        buildmaster.saved<LockRun>(x)?
+        let r = x.rows[i].clone()
+        buildmaster.note(job, "== ${r.repo}")
+        row(mut r, x, job, who, mut heads) catch { buildmaster.Stopped { text } => {
+            if text == buildmaster.CANCELLED { fail buildmaster.Stopped { text } }
+            r.state = .Failed
+            r.error = .Some(text.clone())
+            bad += 1
+        } }
+        x.rows[i] = r
+    }
+    if bad > 0 { fail buildmaster.Stopped { text: "$bad of ${x.rows.len()} failed" } }
+}
+
+priv fn do_one(was: LockRun) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let x = was.clone()
+    let job = buildmaster.job_of(buildmaster.Home.places(), WHAT, x.sid ?? "", !x.dry_run)
+    x.state = .Running
+    x.started_at = .Some(buildmaster.now())
+    try {
+        std.sys.Fs.make_dir_all(buildmaster.Home.places().folder_of(job.sid))?
+        let who = if x.dry_run { buildmaster.Pusher { name: buildmaster.NAME, email: "" } } else { buildmaster.pusher()? }
+        rows(mut x, job, who)?
+        x.state = .Done
+    } catch {
+        buildmaster.Stopped { text } => { x.state = if text == buildmaster.CANCELLED { .Cancelled } else { .Failed }; x.error = .Some(text.clone()) },
+        std.sys.IoError { kind, path } => { x.state = .Failed; x.error = .Some("$path: $kind") },
+        rpcbin.Fault { text, .. } => { x.state = .Failed; x.error = .Some(text.clone()) },
+    }
+    for i in 0..x.rows.len() { if x.rows[i].state == .Waiting { x.rows[i].state = .Skipped } }
+    x.ended_at = .Some(buildmaster.now())
+    buildmaster.saved<LockRun>(x)?
+}
+
+/// The repositories that are kept up to date by themselves have this tag.
+priv const TAG: str = "locks"
+
+/// Begins the run of the schedule when it is time. `last`: when one began, or the service.
+priv fn by_the_clock(every_min: i64, mut last: i64) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    let t = buildmaster.now().secs
+    if every_min == 0 || t - last < every_min * 60 { return }
+    last = t
+    let repos = buildmaster.tags.repos_with(TAG)?
+    if !repos.is_empty() { buildmaster.saved<LockRun>(run_of(repos, buildmaster.CHANNELS[0], false, "schedule")?)? }
+}
+
+pub fn turn(every_min: i64, mut last: i64) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    by_the_clock(every_min, mut last)?
+    let next: Option<LockRun> = .None
+    for r in store.having<LockRun>([store.word_cell("state", "queued")])? { if next is .None || (next is .Some(n) && buildmaster.older(r.sid ?? "", n.sid ?? "")) { next = .Some(r.clone()) } }
+    if next is .Some(r) { do_one(r)? }
+}
+
+pub fn recover() needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    for x in store.having<LockRun>([store.word_cell("state", "running")])? {
+        let r = x.clone()
+        r.state = .Failed
+        r.error = .Some(buildmaster.STOPPING.clone())
+        r.ended_at = .Some(buildmaster.now())
+        for i in 0..r.rows.len() { if r.rows[i].state == .Waiting { r.rows[i].state = .Skipped } }
+        buildmaster.saved<LockRun>(r)?
+    }
+}

@@ -1,0 +1,115 @@
+/// The tags that hero_build_master begins with (its default_tags.toml).
+namespace buildmaster.tags
+
+priv const DEFAULTS: str = "about core The bootstrap core: what a Hero needs to run. Shown on Bootstrap Core; the only repos a push builds for macOS.
+about platform Shared services next to the core: data, search, proxy, memory, versioned storage, CLI.
+about lib Libraries every service builds on (no service of their own to run).
+about farm The build farm itself: builder, build master, lab, base builder.
+about office The office apps: documents, spreadsheets, presentations, slides, whiteboard.
+about ai Agents, AI brokers and model providers (chat, embeddings, voice, translation, video).
+about person A person's own Hero: communication, calendar, planning, ledger, mail, meetings.
+about provider Hero-side providers and brokers that sell or serve capacity.
+about geomind Every geomind_code repo: the geomind fleet, its providers and brokers.
+repo geomind_code/geomind_simulator geomind
+repo geomind_code/mos_bootstrap geomind
+repo geomind_code/mos_net geomind
+repo geomind_code/mos_proc geomind
+repo geomind_code/mos_router geomind
+repo geomind_code/mos_sal geomind
+repo geomind_code/mos_tester_e2e geomind
+repo geomind_code/mos_updater geomind
+repo geomind_code/mos_volmgr geomind
+repo geomind_code/my_broker_compute geomind
+repo geomind_code/my_broker_network geomind
+repo geomind_code/my_casstore geomind
+repo geomind_code/my_compute_tfgrid3 geomind
+repo geomind_code/my_dns geomind
+repo geomind_code/my_fs geomind
+repo geomind_code/my_geoip_server geomind
+repo geomind_code/my_gpu_engine_translator geomind
+repo geomind_code/my_grove geomind
+repo geomind_code/my_hypervisor geomind
+repo geomind_code/my_hypervisor_ng geomind
+repo geomind_code/my_image_creator geomind
+repo geomind_code/my_init geomind
+repo geomind_code/my_ledger geomind
+repo geomind_code/my_marketplace geomind
+repo geomind_code/my_migrate_v3_v4 geomind
+repo geomind_code/my_monitor geomind
+repo geomind_code/my_network geomind
+repo geomind_code/my_network_nat geomind
+repo geomind_code/my_network_router geomind
+repo geomind_code/my_network_web_proxy geomind
+repo geomind_code/my_provider_aiinference geomind
+repo geomind_code/my_provider_compute_gpu geomind
+repo geomind_code/my_provider_compute_hetzner geomind
+repo geomind_code/my_provider_compute_linux geomind
+repo geomind_code/my_provider_compute_metal geomind
+repo geomind_code/my_provider_compute_tfgrid geomind
+repo geomind_code/my_provider_gateway geomind
+repo geomind_code/my_provider_network_linux geomind
+repo geomind_code/my_simulator geomind
+repo geomind_code/my_sudo geomind
+repo geomind_code/my_tfgrid3_migrator geomind
+repo geomind_code/threefold_chain_client geomind
+repo lhumina/hero_bundle core
+repo lhumina_code/hero_acp ai
+repo lhumina_code/hero_admin_ui_components lib
+repo lhumina_code/hero_agent core ai
+repo lhumina_code/hero_agent_coder ai
+repo lhumina_code/hero_base_builder core farm
+repo lhumina_code/hero_broker_ai ai
+repo lhumina_code/hero_broker_hero_os provider
+repo lhumina_code/hero_browser ai
+repo lhumina_code/hero_build_master farm
+repo lhumina_code/hero_business person
+repo lhumina_code/hero_cli platform
+repo lhumina_code/hero_code core
+repo lhumina_code/hero_communicator person
+repo lhumina_code/hero_communicator_ui person
+repo lhumina_code/hero_db core platform
+repo lhumina_code/hero_desktop core
+repo lhumina_code/hero_doc_editor office
+repo lhumina_code/hero_doc_generator core
+repo lhumina_code/hero_forge_client lib
+repo lhumina_code/hero_foundry platform
+repo lhumina_code/hero_indexer platform
+repo lhumina_code/hero_kyc person
+repo lhumina_code/hero_lab core farm
+repo lhumina_code/hero_ledger person
+repo lhumina_code/hero_lib lib
+repo lhumina_code/hero_lib_osis lib
+repo lhumina_code/hero_memory platform
+repo lhumina_code/hero_navigator core
+repo lhumina_code/hero_office_ui office
+repo lhumina_code/hero_orchestrator ai
+repo lhumina_code/hero_personas person
+repo lhumina_code/hero_planner person
+repo lhumina_code/hero_proc core
+repo lhumina_code/hero_provider_dns provider
+repo lhumina_code/hero_provider_embedder ai
+repo lhumina_code/hero_provider_hero provider
+repo lhumina_code/hero_provider_mail person
+repo lhumina_code/hero_provider_media provider
+repo lhumina_code/hero_provider_meeting person
+repo lhumina_code/hero_provider_voice ai
+repo lhumina_code/hero_proxy platform
+repo lhumina_code/hero_reflex core
+repo lhumina_code/hero_researcher ai
+repo lhumina_code/hero_router core
+repo lhumina_code/hero_rust_builder farm
+repo lhumina_code/hero_slides office
+repo lhumina_code/hero_sync_gmail person
+repo lhumina_code/hero_sync_outlook person
+repo lhumina_code/hero_system_sal lib
+repo lhumina_code/hero_telephone person
+repo lhumina_code/hero_translate ai
+repo lhumina_code/hero_ui_components lib
+repo lhumina_code/hero_video_generator ai
+repo lhumina_code/hero_voice ai
+repo lhumina_code/hero_whiteboard office
+repo lhumina_code/test_farm_dep farm
+repo lhumina_research/hero_freeflow person
+repo lhumina_research/hero_maps person
+repo lhumina_research/hero_office_canvas office
+repo lhumina_research/hero_weather person"

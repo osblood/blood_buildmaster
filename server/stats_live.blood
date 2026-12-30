@@ -1,0 +1,51 @@
+/// The method of `stats`, and the row that each ended build leaves.
+namespace buildmaster.stats
+
+/// How long the rows stay.
+priv const KEEP_S: i64 = 90 * 86_400
+
+priv fn between(a: i64, b: i64) -> u64 { if b > a { (b - a).to_u64() } else { 0 } }
+
+/// Called in the transaction that ends the build, once for each.
+pub fn count(b: buildmaster.build.Build) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    let .Some(ended) = b.ended_at else { return }
+    let sid = (b.sid ?? "").clone()
+    if !store.having<BuildStat>([store.word_cell("build", sid)])?.is_empty() { return }
+    let asked = std.num.parse_i64(b.created_at ?? "") ?? ended.secs
+    let begun = if b.started_at is .Some(t) { t.secs } else { ended.secs }
+    let _ = store.set<BuildStat>(BuildStat {
+        build: sid, repo: b.repo.clone(), git_ref: b.git_ref.clone(), kind: store.word(b.kind), level: store.word(b.level), builder: b.builder.clone(),
+        state: store.word(b.state), queued_s: between(asked, begun), ran_s: between(begun, ended.secs), ended,
+    })?
+}
+
+/// Takes away what is too old.
+pub fn forget() needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    let least = buildmaster.now().secs - KEEP_S
+    for r in store.all<BuildStat>()? { if r.ended.secs < least { let _ = store.delete<BuildStat>(r.sid ?? "")? } }
+}
+
+priv fn groups(rows: Vec<BuildStat>, name: |BuildStat| -> str) -> Vec<StatsGroup> {
+    let names: Vec<str> = []
+    for r in rows { let n = name(r); if !names.contains(n) { names.push(n) } }
+    let out: Vec<StatsGroup> = []
+    for n in names { let mine: Vec<BuildStat> = [r.clone() for r in rows if name(r) == n]; out.push(group_of(n, mine)) }
+    out.sort_by() { a, b => b.total.cmp(a.total) }
+    out
+}
+
+pub layer StatsApi.Live: StatsApi needs { sql.Db, store.Place, std.sys.Clock } {
+    fn stats_summary(req: StatsReq) -> StatsSummary fails { rpcbin.Fault } {
+        if req.hours == 0 || req.hours > 2160 { fail store.refused("hours: 1 to 2160") }
+        let since = buildmaster.now().secs - req.hours.to_i64() * 3600
+        let rows: Vec<BuildStat> = [r.clone() for r in store.all<BuildStat>()? if r.ended.secs >= since && (req.repo is .None || r.repo == (req.repo ?? ""))]
+        let queued: Vec<u64> = [r.queued_s for r in rows]
+        queued.sort()
+        StatsSummary {
+            all: group_of("all", rows), queued_p50_s: part_at(queued, 50), queued_p95_s: part_at(queued, 95),
+            per_repo: groups(rows) { r => r.repo.clone() }, per_builder: groups(rows) { r => if r.builder.is_empty() { "-" } else { r.builder.clone() } },
+            waiting: store.having<buildmaster.build.Build>([store.word_cell("state", "queued")])?.len().to_u32(),
+            running: store.having<buildmaster.build.Build>([store.word_cell("state", "running")])?.len().to_u32(),
+        }
+    }
+}

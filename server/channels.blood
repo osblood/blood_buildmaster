@@ -1,0 +1,177 @@
+/// What promotions and lock runs know about repositories: the branches, who builds on whom, and what a manifest or a lock names.
+/// Nothing here runs a program or reads a file.
+namespace buildmaster
+
+pub const CHANNELS: [str; 3] = ["development", "integration", "main"]
+
+/// The accounts whose repositories go through the channels together.
+pub const HERO_ORGS: [str; 5] = ["lhumina_code", "lhumina_research", "lhumina_ops", "geomind_code", "geomind_research"]
+priv const FORGE: str = "forge.ourworld.tf/"
+
+pub fn channel_at(name: str) -> u64 {
+    for i in 0..CHANNELS.len() { if CHANNELS[i] == name { return i } }
+    CHANNELS.len()
+}
+
+/// The steps from one channel up to another, each to the next. Empty: it does not go up.
+pub fn hops(from: str, to: str) -> Vec<(str, str)> {
+    let (a, b) = (channel_at(from), channel_at(to))
+    if a >= b || b >= CHANNELS.len() { return [] }
+    [(CHANNELS[i].clone(), CHANNELS[i + 1].clone()) for i in a..b]
+}
+
+/// `owner/name` of an address on our Forge, or "".
+pub fn slug_of(url: str) -> str {
+    let .Ok(at) = (try url.find(FORGE)) else { return "" }
+    let rest = url[at + FORGE.len()..].clone()
+    for end in ["?", "#", "\"", " "] { if (try rest.find(end)) is .Ok(n) { rest = rest[..n].clone() } }
+    while rest.ends_with("/") { rest = rest[..rest.len() - 1].clone() }
+    if rest.ends_with(".git") { rest = rest[..rest.len() - 4].clone() }
+    if is_repo(rest) { rest } else { "" }
+}
+
+pub fn is_hero_repo(slug: str) -> bool { is_one_of(slug.split("/")[0], HERO_ORGS) }
+
+/// `repos` with each one after those it builds on. In a circle the given order stays.
+pub fn in_order(repos: Vec<str>, deps: Map<str, Vec<str>>) -> Vec<str> {
+    let left = repos.clone()
+    let out: Vec<str> = []
+    while !left.is_empty() {
+        let pick: u64 = 0
+        for i in 0..left.len() {
+            let free = true
+            for d in deps.lookup(left[i]) ?? [] { if d != left[i] && left.contains(d) { free = false } }
+            if free { pick = i; break }
+        }
+        out.push(left[pick].clone())
+        left = [left[i].clone() for i in 0..left.len() if i != pick]
+    }
+    out
+}
+
+/// The text after `key` in quotes: `branch = "x"` gives x.
+priv fn quoted(line: str, key: str) -> Option<str> {
+    let .Ok(at) = (try line.find(key)) else { return .None }
+    let rest = line[at + key.len()..].trim_start()
+    if !rest.starts_with("=") { return .None }
+    let value = rest[1..].trim_start()
+    if !value.starts_with("\"") { return .None }
+    let inner = value[1..].clone()
+    let .Ok(end) = (try inner.find("\"")) else { return .None }
+    .Some(inner[..end].clone())
+}
+
+/// A manifest whose Hero dependencies name `branch`, and those dependencies. Both ways to write one are known:
+/// on one line, and as a table of its own. One that is pinned to a `rev` or a `tag` stays.
+pub fn repinned(text: str, branch: str) -> (str, Vec<str>) {
+    let lines = text.split("\n")
+    let out: Vec<str> = []
+    let slugs: Vec<str> = []
+    // Which table each line is in: a dependency table has its git and its branch on two lines.
+    let table_is_hero: Vec<bool> = []
+    let begin: u64 = 0
+    for i in 0..=lines.len() {
+        if i < lines.len() && !lines[i].trim().starts_with("[") { continue }
+        let hero = false
+        if i > begin && lines[begin].contains("dependencies.") {
+            for j in begin..i { let git = quoted(lines[j], "git") ?? ""; if is_hero_repo(slug_of(git)) { hero = true } }
+        }
+        for _ in begin..i { table_is_hero.push(hero) }
+        begin = i
+    }
+    for i in 0..lines.len() {
+        let line = lines[i].clone()
+        let slug = slug_of(quoted(line, "git") ?? "")
+        let here = !line.trim().starts_with("#") && !slug.is_empty() && is_hero_repo(slug)
+        if (here || (table_is_hero[i] && line.trim().starts_with("branch"))) && quoted(line, "branch") is .Some(was) {
+            line = line.replace("\"$was\"", "\"$branch\"")
+        }
+        if here && !slugs.contains(slug) { slugs.push(slug) }
+        out.push(line)
+    }
+    (std.text.join(out, "\n"), slugs)
+}
+
+/// One repository that a Cargo.lock takes crates from.
+pub struct Locked { pub slug: str, pub branch: str, pub commit: str, pub crates: Vec<str> }
+
+pub struct LockText { pub hero: Vec<Locked>, pub held_by: Vec<str> }
+
+/// What a Cargo.lock takes from Hero repositories on a branch. `held_by`: others on our Forge that build on those
+/// crates themselves; their commits decide then, and not the heads.
+pub fn read_lock(text: str) -> LockText {
+    let out = LockText { hero: [], held_by: [] }
+    let names: Vec<str> = []
+    let others: Vec<(str, str)> = []
+    for block in text.split("[[package]]") {
+        let name = ""
+        let version = ""
+        let source = ""
+        for line in block.split("\n") {
+            if line.starts_with("name = ") { name = quoted(line, "name") ?? "" }
+            if line.starts_with("version = ") { version = quoted(line, "version") ?? "" }
+            if line.starts_with("source = ") { source = quoted(line, "source") ?? "" }
+        }
+        if !source.starts_with("git+") { continue }
+        let slug = slug_of(source)
+        if slug.is_empty() { continue }
+        if !is_hero_repo(slug) { others.push((slug, block.clone())); continue }
+        let .Ok(at) = (try std.text.split_once(source, "#")) else { continue }
+        let .Ok(on) = (try std.text.split_once(at.before, "?branch=")) else { continue }
+        let (commit, query) = (at.after.clone(), on.after.clone())
+        names.push(name.clone())
+        let known = false
+        for i in 0..out.hero.len() {
+            if out.hero[i].slug == slug && out.hero[i].branch == query && out.hero[i].commit == commit { out.hero[i].crates.push("$name@$version"); known = true }
+        }
+        if !known { out.hero.push(Locked { slug, branch: query, commit, crates: ["$name@$version"] }) }
+    }
+    for (slug, block) in others {
+        for n in names { if (block.contains("\"$n\"") || block.contains("\"$n ")) && !out.held_by.contains(slug) { out.held_by.push(slug.clone()) } }
+    }
+    out
+}
+
+/// Whether a list of changed files has lock files only.
+pub fn only_locks(listing: str) -> bool {
+    for f in listing.split("\n") { if !f.is_empty() && f != "Cargo.lock" && !f.ends_with("/Cargo.lock") { return false } }
+    true
+}
+
+test "a promotion goes up, one channel at a time" {
+    assert hops("development", "main") == [("development", "integration"), ("integration", "main")].to_vec()
+    assert hops("main", "development").is_empty() && hops("development", "development").is_empty() && hops("development", "x").is_empty()
+}
+
+test "an address on the Forge gives its repository" {
+    assert slug_of("https://forge.ourworld.tf/lhumina_code/hero_lib.git") == "lhumina_code/hero_lib"
+    assert slug_of("git+https://forge.ourworld.tf/a/b?branch=main#12") == "a/b" && slug_of("https://github.com/a/b") == ""
+}
+
+test "what others build on goes first, and a circle ends" {
+    let deps: Map<str, Vec<str>> = Map.new()
+    let _ = deps.insert("a/app", ["a/lib", "a/base"])
+    let _ = deps.insert("a/lib", ["a/base"])
+    assert in_order(["a/app", "a/lib", "a/base"], deps) == ["a/base", "a/lib", "a/app"].to_vec()
+    let _ = deps.insert("a/base", ["a/app"])
+    assert in_order(["a/app", "a/lib", "a/base"], deps).len() == 3
+}
+
+test "only Hero dependencies on a branch are pointed at another" {
+    let g = "https://forge.ourworld.tf"
+    let text = "[package]\nname = \"x\"\nbranch = \"development\"\n[dependencies]\na = { git = \"$g/lhumina_code/hero_lib.git\", branch = \"development\" }\nb = { git = \"$g/lhumina_code/hero_db\", rev = \"12\" }\nc = { git = \"$g/lhumina_forks/c\", branch = \"development\" }\n# d = { git = \"$g/lhumina_code/d\", branch = \"development\" }\n[dependencies.e]\ngit = \"$g/geomind_code/e.git\"\nbranch = \"development\"\n[features]\n"
+    let (new, slugs) = repinned(text, "integration")
+    assert new == "[package]\nname = \"x\"\nbranch = \"development\"\n[dependencies]\na = { git = \"$g/lhumina_code/hero_lib.git\", branch = \"integration\" }\nb = { git = \"$g/lhumina_code/hero_db\", rev = \"12\" }\nc = { git = \"$g/lhumina_forks/c\", branch = \"development\" }\n# d = { git = \"$g/lhumina_code/d\", branch = \"development\" }\n[dependencies.e]\ngit = \"$g/geomind_code/e.git\"\nbranch = \"integration\"\n[features]\n"
+    assert slugs == ["lhumina_code/hero_lib", "lhumina_code/hero_db", "geomind_code/e"].to_vec()
+}
+
+test "a lock says which commits it holds, and who holds it back" {
+    let g = "git+https://forge.ourworld.tf"
+    let hero = "[[package]]\nname = \"one\"\nversion = \"0.1.0\"\nsource = \"$g/lhumina_code/hero_lib.git?branch=development#aaaa\"\n\n[[package]]\nname = \"two\"\nversion = \"0.2.0\"\nsource = \"$g/lhumina_code/hero_lib.git?branch=development#aaaa\"\n"
+    let l = read_lock("version = 4\n\n$hero\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n")
+    assert l.hero.len() == 1 && l.hero[0].crates == ["one@0.1.0", "two@0.2.0"].to_vec() && l.hero[0].commit == "aaaa" && l.held_by.is_empty()
+    let h = read_lock("$hero\n[[package]]\nname = \"sdk\"\nversion = \"1.0.0\"\nsource = \"$g/the_shop/shop.git?branch=main#bbbb\"\ndependencies = [\n \"one\",\n]\n")
+    assert h.held_by == ["the_shop/shop"].to_vec()
+}
+
+test "a change of lock files only is no change for others" { assert only_locks("Cargo.lock\ncrates/ui/Cargo.lock\n") && !only_locks("Cargo.lock\nsrc/main.rs") && only_locks("") }

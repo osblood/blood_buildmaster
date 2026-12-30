@@ -1,0 +1,28 @@
+/// The rules of `tags` that its schema cannot say.
+namespace buildmaster.tags
+
+pub fn is_tag(s: str) -> bool {
+    if s.is_empty() || s.len() > 32 { return false }
+    for b in std.bytes.of_str(s) { if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b == '-') { return false } }
+    true
+}
+
+impl store.Rules for RepoTags {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x.repo = x.repo.trim().clone()
+        if !buildmaster.is_repo(x.repo) { fail store.refused("repo: `owner/name` of the Forge") }
+        let clean: Vec<str> = []
+        for t in x.tags {
+            let one = t.trim().lower()
+            if !is_tag(one) { fail store.refused("tags: `$t` is no tag: small letters, digits, _ and -, at most 32") }
+            if !clean.contains(one) { clean.push(one) }
+        }
+        clean.sort()
+        x.tags = clean
+    }
+}
+
+test "a tag is a short name" {
+    assert is_tag("core") && is_tag("mac-1_x")
+    for s in ["", "a b", "a/b", "Core", "x".repeat(33)] { assert !is_tag(s) }
+}

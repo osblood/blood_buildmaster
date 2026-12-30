@@ -1,0 +1,51 @@
+PromotionStep = {
+  repo:   str
+  source: Channel
+  target: Channel
+  state:  StepState
+  commit: str      # what target gets; ""=not made yet
+  builds: [str]    # of that commit: its files, and its tests
+  error?: str
+}
+
+# Promotion [rootobject]
+# Written by the service only.
+Promotion = {
+  repos:       [str]           # in the order they are moved: what others build on first
+  from:        Channel
+  to:          Channel
+  dry_run:     bool
+  state:       PromotionState @index
+  asked_by:    str             # box, or a router key
+  started_at?: otime
+  ended_at?:   otime
+  error?:      str
+  steps:       [PromotionStep]
+}
+
+PromotionReq = {
+  repos:   [str]     # owner/name
+  tag?:    str       # and all repositories with this tag
+  from:    Channel = "development"
+  to:      Channel = "integration"   # above `from`; two channels up is two steps
+  dry_run: bool      # merge and check only; builds nothing and pushes nothing
+}
+
+PromotionLogRead = {
+  promotion_sid: str
+  offset:        u64   # bytes
+}
+
+PromotionLogPart = {
+  text: str   # max 256 KiB
+  next: u64
+  done: bool
+}
+
+# Whether this service can push to the Forge
+PushSetup = {
+  account:    str    # Forge login; ""=none
+  public_key: str    # its commits are signed with it: register it at the account
+  ready:      bool
+  problem:    str
+}

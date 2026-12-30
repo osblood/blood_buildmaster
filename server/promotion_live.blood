@@ -1,0 +1,133 @@
+/// The methods of `promotion`, and the worker that does one at a time.
+namespace buildmaster.promotion
+
+priv const WHAT: str = "promotion"
+
+pub layer PromotionApi.Live: PromotionApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    fn promotion_start(req: PromotionReq) -> Promotion fails { rpcbin.Fault } {
+        let repos = buildmaster.tags.chosen(req.repos, req.tag)?
+        let steps = plan(repos, req.from, req.to)
+        if steps.is_empty() { fail store.refused("a promotion goes up: development, integration, main") }
+        if !req.dry_run { let _ = buildmaster.pusher() catch { buildmaster.Stopped { text } => fail store.refused(text) } }
+        store.put<Promotion>(Promotion { repos, from: req.from, to: req.to, dry_run: req.dry_run, state: .Queued, asked_by: (rpcbin.Caller.who().router_key ?? "box").clone(), steps })?
+    }
+
+    fn promotion_cancel(promotion_sid: str) -> bool fails { rpcbin.Fault } {
+        if store.get<Promotion>(promotion_sid)?.ended_at is .Some(_) { return false }
+        buildmaster.cancel_job(WHAT, promotion_sid)?
+        true
+    }
+
+    fn promotion_log_read(req: PromotionLogRead) -> PromotionLogPart fails { rpcbin.Fault } {
+        let p = store.get<Promotion>(req.promotion_sid)?
+        let l = buildmaster.build.log_part(buildmaster.Home.places().log_of("${WHAT}_${req.promotion_sid}"), req.offset, p.ended_at is .Some(_))?
+        PromotionLogPart { text: l.text, next: l.next, done: l.done }
+    }
+
+    fn push_setup() -> PushSetup fails { rpcbin.Fault } {
+        let key = buildmaster.signing_key() catch { buildmaster.Stopped { text } => return PushSetup { account: "", public_key: "", ready: false, problem: text } }
+        match (try buildmaster.pusher()) {
+            .Ok(w) => PushSetup { account: "${w.name} <${w.email}>", public_key: key, ready: true, problem: "" },
+            .Err(e) => PushSetup { account: "", public_key: key, ready: false, problem: e.text.clone() },
+        }
+    }
+}
+
+/// One promotion, with the row as it is now.
+priv fn one(mut p: Promotion, job: buildmaster.Job, who: buildmaster.Pusher)
+    needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { buildmaster.Stopped, rpcbin.Fault }
+{
+    let deps: Map<str, Vec<str>> = Map.new()
+    for r in p.repos {
+        buildmaster.go_on(job)?
+        let folder = buildmaster.copy_of(job, r) catch { buildmaster.Stopped { text } => fail buildmaster.Stopped { text: "$r: $text" } }
+        let head = buildmaster.head_of(folder, store.word(p.from))
+        if head.is_empty() { fail buildmaster.Stopped { text: "$r has no branch ${store.word(p.from)}" } }
+        buildmaster.clean_at(job, folder, head)?
+        let _ = deps.insert(r.clone(), buildmaster.builds_on(folder)?)
+    }
+    p.repos = buildmaster.in_order(p.repos, deps)
+    p.steps = plan(p.repos, p.from, p.to)
+    let many = p.repos.len()
+    for hop in 0..p.steps.len() / many {
+        // First all of them, without a push: nothing moves when one of them cannot.
+        p.state = .Checking
+        for i in hop * many..(hop + 1) * many { step(mut p, i, job, who, false)? }
+        if p.dry_run { continue }
+        p.state = .Running
+        for i in hop * many..(hop + 1) * many { if p.steps[i].state == .Checked { step(mut p, i, job, who, true)? } }
+    }
+}
+
+/// One repository to one channel: only looked at, or moved.
+priv fn step(mut p: Promotion, i: u64, job: buildmaster.Job, who: buildmaster.Pusher, move_it: bool)
+    needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { buildmaster.Stopped, rpcbin.Fault }
+{
+    let s = p.steps[i].clone()
+    let (source, target) = (store.word(s.source), store.word(s.target))
+    if move_it { p.steps[i].state = .Moving }
+    buildmaster.saved<Promotion>(p)?
+    buildmaster.note(job, "== ${s.repo}: $source to $target${if move_it { "" } else { ", a look" }}")
+    try {
+        buildmaster.go_on(job)?
+        // Made again before the push: a dependency may have moved since the look, by this very promotion.
+        match buildmaster.promoted(job, s.repo, source, target, who)? {
+            .None => p.steps[i].state = .AlreadyThere,
+            .Some(commit) => {
+                p.steps[i].commit = commit.clone()
+                if move_it {
+                    let folder = buildmaster.folder_of_copy(s.repo)
+                    p.steps[i].builds = buildmaster.gate(job, s.repo, folder, commit)?
+                    buildmaster.go_on(job)?
+                    buildmaster.push(job, folder, commit, target)?
+                    p.steps[i].state = .Moved
+                } else { p.steps[i].state = .Checked }
+            },
+        }
+    } catch { buildmaster.Stopped { text } => {
+        if text == buildmaster.CANCELLED { p.steps[i].state = .Skipped } else { p.steps[i].state = .Failed; p.steps[i].error = .Some(text.clone()) }
+        fail buildmaster.Stopped { text: if text == buildmaster.CANCELLED { text } else { "${s.repo} to $target: $text" } }
+    } }
+    buildmaster.saved<Promotion>(p)?
+}
+
+priv fn do_one(x: Promotion) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let p = x.clone()
+    let job = buildmaster.job_of(buildmaster.Home.places(), WHAT, p.sid ?? "", !p.dry_run)
+    p.state = .Checking
+    p.started_at = .Some(buildmaster.now())
+    try {
+        std.sys.Fs.make_dir_all(buildmaster.Home.places().folder_of(job.sid))?
+        // A look makes a commit too, that nobody gets.
+        let who = if p.dry_run { buildmaster.Pusher { name: buildmaster.NAME, email: "${buildmaster.NAME}@localhost" } } else { buildmaster.pusher()? }
+        one(mut p, job, who)?
+        p.state = .Done
+    } catch {
+        buildmaster.Stopped { text } => { p.state = if text == buildmaster.CANCELLED { .Cancelled } else { .Failed }; p.error = .Some(text.clone()) },
+        std.sys.IoError { kind, path } => { p.state = .Failed; p.error = .Some("$path: $kind") },
+        rpcbin.Fault { text, .. } => { p.state = .Failed; p.error = .Some(text.clone()) },
+    }
+    for i in 0..p.steps.len() { if p.steps[i].state == .Waiting || (p.state != .Done && p.steps[i].state == .Checked) { p.steps[i].state = .Skipped } }
+    p.ended_at = .Some(buildmaster.now())
+    buildmaster.note(job, "== ${store.word(p.state)}${if p.error is .Some(e) { ": $e" } else { "" }}")
+    buildmaster.saved<Promotion>(p)?
+}
+
+/// The next one. One that was in the middle when the service stopped is not taken up again by itself.
+pub fn turn() needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let next: Option<Promotion> = .None
+    for p in store.having<Promotion>([store.word_cell("state", "queued")])? { if next is .None || (next is .Some(n) && buildmaster.older(p.sid ?? "", n.sid ?? "")) { next = .Some(p.clone()) } }
+    if next is .Some(p) { do_one(p)? }
+}
+
+pub fn recover() needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    for x in store.all<Promotion>()? {
+        if x.state != .Checking && x.state != .Running { continue }
+        let p = x.clone()
+        p.state = .Failed
+        p.error = .Some(buildmaster.STOPPING.clone())
+        p.ended_at = .Some(buildmaster.now())
+        for i in 0..p.steps.len() { if p.steps[i].state == .Moving || p.steps[i].state == .Waiting || p.steps[i].state == .Checked { p.steps[i].state = .Skipped } }
+        buildmaster.saved<Promotion>(p)?
+    }
+}

@@ -1,0 +1,8 @@
+service TagsApi {
+  version:     "0.1.0"
+  description: "Groups of repositories, and builds of a whole group. Tags are changed by an admin."
+
+  tag_list()                    -> [TagCount]  @readonly
+  tags_defaults_apply()         -> u32         # admin; adds the tags that hero_build_master begins with, takes none away; how many were new
+  tag_build(req: TagBuildReq)   -> [TagBuilt]  # ASYNC→build_get; admin; one build per repository
+}

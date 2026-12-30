@@ -4,8 +4,8 @@ namespace buildmaster
 /// `--name value` and `--name`, taken out of the words.
 pub struct Asked { pub words: Vec<str>, pub options: Map<str, str> }
 
-priv const WITH_VALUE: [str; 4] = ["--kind", "--path", "--platform", "--image"]
-priv const ALONE: [str; 3] = ["--test", "--force", "--wait"]
+priv const WITH_VALUE: [str; 6] = ["--kind", "--path", "--platform", "--image", "--tag", "--branch"]
+priv const ALONE: [str; 4] = ["--test", "--force", "--wait", "--dry-run"]
 
 /// `.None`: an option that nobody knows, or one without its value.
 pub fn read_words(args: Vec<str>) -> Option<Asked> {
@@ -85,9 +85,129 @@ priv fn request(a: Asked) -> Option<buildmaster.build.BuildReq> {
     })
 }
 
+priv fn show_promotion(p: buildmaster.promotion.Promotion) needs { std.sys.Stdio } {
+    command_line.say("${p.sid ?? ""}  ${store.word(p.state)}  ${store.word(p.from)} to ${store.word(p.to)}${if p.dry_run { ", only a look" } else { "" }}  ${p.repos.len()} repositories${if p.error is .Some(e) { "  ($e)" } else { "" }}")
+}
+
+priv fn show_run(r: buildmaster.locks.LockRun) needs { std.sys.Stdio } {
+    command_line.say("${r.sid ?? ""}  ${store.word(r.state)}  ${r.branch}${if r.dry_run { ", only a look" } else { "" }}  ${r.rows.len()} repositories  by ${r.asked_by}${if r.error is .Some(e) { "  ($e)" } else { "" }}")
+}
+
+priv fn show_group(g: buildmaster.stats.StatsGroup) needs { std.sys.Stdio } {
+    command_line.say("    ${g.name}  ${g.total} builds: ${g.done} done, ${g.failed} failed, ${g.cancelled} cancelled; took ${g.ran_p50_s} s (95%: ${g.ran_p95_s} s)")
+}
+
+priv fn show_pool(p: buildmaster.pool.PoolState) needs { std.sys.Stdio } {
+    command_line.say("${p.name} at ${p.hero}: ${p.copies} copies of a file, at most ${p.max_file_mb} MB each")
+    for m in p.members {
+        let can: Vec<str> = []
+        if m.admin { can.push("admin") }
+        if m.writer { can.push("writer") }
+        if m.stores { can.push(if m.joined { "stores ${m.stored_mb} of ${m.quota_mb} MB" } else { "invited to store" }) }
+        command_line.say("    ${m.key}  ${std.text.join(can, ", ")}  ${m.label}")
+    }
+}
+
+/// The commands for groups, channels, locks and the pool. `.None`: no such command.
+priv fn more(a: Asked) -> Option<u8>
+    needs { buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Stdio } fails { rpcbin.Fault }
+{
+    let w = a.words.clone()
+    let tag: Option<str> = a.options.lookup("--tag")
+    let dry_run = a.options.contains("--dry-run")
+    if w[0] == "promote" && w.len() >= 3 {
+        if buildmaster.channel_at(w[1]) == buildmaster.CHANNELS.len() || buildmaster.channel_at(w[2]) == buildmaster.CHANNELS.len() { return .None }
+        let repos: Vec<str> = [w[i].clone() for i in 3..w.len()]
+        show_promotion(buildmaster.promotion.PromotionApi.promotion_start(buildmaster.promotion.PromotionReq { repos, tag, from: buildmaster.promotion.channel_of(w[1]), to: buildmaster.promotion.channel_of(w[2]), dry_run })?)
+        return .Some(0)
+    }
+    if w[0] == "locks" {
+        let repos: Vec<str> = [w[i].clone() for i in 1..w.len()]
+        show_run(buildmaster.locks.LocksApi.lock_start(buildmaster.locks.LockReq { repos, tag, branch: a.options.lookup("--branch") ?? "development", dry_run })?)
+        return .Some(0)
+    }
+    match (w[0], w.len()) {
+        ("tags", 1) => for t in buildmaster.tags.TagsApi.tag_list()? { command_line.say("${t.tag}  ${t.about}"); for r in t.repos { command_line.say("    $r") } },
+        ("tags-defaults", 1) => command_line.say("${buildmaster.tags.TagsApi.tags_defaults_apply()?} new"),
+        ("tag", 3) => {
+            let row = buildmaster.tags.RepoTags { repo: w[1].clone(), tags: [] }
+            for x in buildmaster.tags.TagsRows.repo_tags_list_full()? { if x.repo == w[1] { row = x.clone() } }
+            if w[2] == "-" {
+                if row.sid is .Some(sid) { let _ = buildmaster.tags.TagsRows.repo_tags_delete(sid)? }
+                command_line.say("${w[1]} has no tags")
+            } else {
+                row.tags = w[2].split(",")
+                let _ = buildmaster.tags.TagsRows.repo_tags_set(row)?
+                command_line.say("${w[1]}  ${w[2]}")
+            }
+        },
+        ("tag-build", 2) | ("tag-build", 3) => {
+            let git_ref = if w.len() == 3 { w[2].clone() } else { "development" }
+            for b in buildmaster.tags.TagsApi.tag_build(buildmaster.tags.TagBuildReq { tag: w[1].clone(), git_ref, r#test: a.options.contains("--test"), force: a.options.contains("--force") })? { command_line.say("${b.build_sid}  ${b.repo}  ${b.error ?? ""}") }
+        },
+        ("promotions", 1) => {
+            let all = buildmaster.promotion.PromotionRows.promotion_list_full()?
+            all.sort_by { x, y => if buildmaster.older(y.sid ?? "", x.sid ?? "") { std.Ordering.Less } else { std.Ordering.Greater } }
+            for i in 0..std.num.min(all.len(), 20) { show_promotion(all[i]) }
+        },
+        ("promotion", 2) => {
+            let p = buildmaster.promotion.PromotionRows.promotion_get(w[1])?
+            show_promotion(p)
+            for s in p.steps { command_line.say("    ${s.repo}  ${store.word(s.source)} to ${store.word(s.target)}  ${store.word(s.state)}  ${s.commit}  ${std.text.join(s.builds, " ")}${if s.error is .Some(e) { "  ($e)" } else { "" }}") }
+        },
+        ("promotion-log", 2) => {
+            let at: u64 = 0
+            loop {
+                let p = buildmaster.promotion.PromotionApi.promotion_log_read(buildmaster.promotion.PromotionLogRead { promotion_sid: w[1].clone(), offset: at })?
+                std.sys.Stdio.write_out(std.bytes.of_str(p.text)) ?? ()
+                if p.done || p.next <= at { break }
+                at = p.next
+            }
+        },
+        ("promotion-cancel", 2) => command_line.say(if buildmaster.promotion.PromotionApi.promotion_cancel(w[1])? { "it ends before its next step" } else { "it had ended" }),
+        ("push-setup", 1) => {
+            let s = buildmaster.promotion.PromotionApi.push_setup()?
+            command_line.say(if s.ready { "ready, as ${s.account}" } else { "not ready: ${s.problem}" })
+            command_line.say(s.public_key)
+            if !s.ready { return .Some(1) }
+        },
+        ("lock-runs", 1) => {
+            let all = buildmaster.locks.LocksRows.lock_run_list_full()?
+            all.sort_by { x, y => if buildmaster.older(y.sid ?? "", x.sid ?? "") { std.Ordering.Less } else { std.Ordering.Greater } }
+            for i in 0..std.num.min(all.len(), 20) { show_run(all[i]) }
+        },
+        ("lock-run", 2) => {
+            let r = buildmaster.locks.LocksRows.lock_run_get(w[1])?
+            show_run(r)
+            for x in r.rows { command_line.say("    ${x.repo}  ${store.word(x.state)}  ${x.commit}${if x.error is .Some(e) { "  ($e)" } else { "" }}"); for m in x.moved { command_line.say("        $m") } }
+        },
+        ("lock-cancel", 2) => command_line.say(if buildmaster.locks.LocksApi.lock_cancel(w[1])? { "it ends before its next step" } else { "it had ended" }),
+        ("stats", 1) | ("stats", 2) => {
+            let hours = if w.len() == 2 { std.num.parse_i64(w[1]) ?? 0 } else { 24 }
+            if hours < 1 || hours > 2160 { return .None }
+            let s = buildmaster.stats.StatsApi.stats_summary(buildmaster.stats.StatsReq { hours: hours.to_u32() })?
+            command_line.say("now ${s.waiting} waiting, ${s.running} running; waited ${s.queued_p50_s} s (95%: ${s.queued_p95_s} s)")
+            show_group(s.all)
+            for g in s.per_builder { show_group(g) }
+            for g in s.per_repo { show_group(g) }
+        },
+        ("pool", 1) | ("pool", 2) => show_pool(buildmaster.pool.PoolApi.pool_state(if w.len() == 2 { w[1].clone() } else { "hero_builds" })?),
+        ("pool-member", 4) => {
+            let can = w[2].split(",")
+            for c in can { if !buildmaster.is_one_of(c, ["admin", "writer", "stores", "none"]) { return .None } }
+            show_pool(buildmaster.pool.PoolApi.pool_member_set(buildmaster.pool.PoolMemberReq { key: w[1].clone(), label: w[3].clone(), admin: can.contains("admin"), writer: can.contains("writer"), stores: can.contains("stores") })?)
+        },
+        ("pool-files", 1) | ("pool-files", 2) => for f in buildmaster.pool.PoolApi.pool_files(if w.len() == 2 { w[1].clone() } else { "hero_builds" })? { command_line.say("${f.build_sid}  ${f.repo}  ${f.name}  ${f.drop}  ${if f.copies == 0 { "GONE" } else { "${f.copies} copies" }}") },
+        ("pool-remove", 2) => command_line.say("${buildmaster.pool.PoolApi.pool_drop_remove(w[1])?} files taken out"),
+        _ => return .None,
+    }
+    .Some(0)
+}
+
 /// `.None`: no such command.
 priv fn own(args: Vec<str>) -> Option<u8>
-    needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, buildmaster.builders.BuildersApi, buildmaster.builders.BuildersRows, buildmaster.trial.TrialApi, buildmaster.trial.TrialRows, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault }
+    needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, buildmaster.builders.BuildersApi, buildmaster.builders.BuildersRows, buildmaster.trial.TrialApi, buildmaster.trial.TrialRows,
+        buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault }
 {
     let .Some(a) = read_words(args) else { return .None }
     let w = a.words.clone()
@@ -128,7 +248,7 @@ priv fn own(args: Vec<str>) -> Option<u8>
             for b in buildmaster.builders.BuildersRows.builder_list_full()? { if b.name == w[1] { gone = buildmaster.builders.BuildersRows.builder_delete(b.sid ?? "")? } }
             command_line.say(if gone { "removed" } else { "it was not there" })
         },
-        _ => return .None,
+        _ => return more(a)?,
     }
     .Some(0)
 }
@@ -140,6 +260,8 @@ pub fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, 
         let code = provide {
             buildmaster.build.BuildRows.Remote(peer), buildmaster.build.BuildApi.Remote(peer), buildmaster.builders.BuildersRows.Remote(peer),
             buildmaster.builders.BuildersApi.Remote(peer), buildmaster.trial.TrialRows.Remote(peer), buildmaster.trial.TrialApi.Remote(peer),
+            buildmaster.tags.TagsRows.Remote(peer), buildmaster.tags.TagsApi.Remote(peer), buildmaster.promotion.PromotionRows.Remote(peer), buildmaster.promotion.PromotionApi.Remote(peer),
+            buildmaster.locks.LocksRows.Remote(peer), buildmaster.locks.LocksApi.Remote(peer), buildmaster.pool.PoolApi.Remote(peer), buildmaster.stats.StatsApi.Remote(peer),
         } { own(args)? }
         code ?? command_line.wrong_command(NAME)
     } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }

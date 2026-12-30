@@ -5,7 +5,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 lib=${BLOOD_LIB:-$here/../blood_lib}
 . "$lib/scripts/versions.sh"
-name=blood_build:$BLOOD_VERSION-ui$UI_VERSION
+rust=$(sed -n 's/^ARG RUST_VERSION=//p' "$here/container/Dockerfile")
+name=blood_build:$BLOOD_VERSION-ui$UI_VERSION-rust$rust
 context=$here/target/image
 rm -rf "$context"; mkdir -p "$context"
 cp "$here/container/Dockerfile" "$context/"

@@ -17,6 +17,9 @@ CLIENTS = {
         "container": ["container_run", "container_run_result", "container_exec", "container_exec_result", "container_remove", "container_list"],
         "op": ["op_get"],
     }),
+    "router": ("hero_router/services/hero_router/oschemas", "hero_router", {
+        "droppool": ["pool_info", "member_view_list", "member_list_full", "member_set", "member_delete", "drop_locate", "drop_delete"],
+    }),
 }
 
 
@@ -55,6 +58,8 @@ def main():
             t = re.sub(rf"\b{package}\.\w+\.(?=[A-Z])", "", types[key])
             # They are only sent, never stored.
             t = re.sub(r"store\.Obin, |, store\.Obin\b", "", re.sub(r"@store\.Obin\([^)]*\) ?", "", t))
+            # Only flags in it: then the linter wants it to say that it copies.
+            if re.search(r"pub struct \w+ \{(\s*(///.*|pub \w+: bool( = \w+)?,))+\s*\}", t) and "Copy" not in t: t = t.replace("@derive(", "@derive(std.Copy, ", 1)
             out.append(t)
         out += [re.sub(rf"\b{package}\.\w+\.(?=[A-Z])", "", t) for t in traits]
         out.append(f"/// What each call is known by at a service named `{service}`: a test holds ours against it.")

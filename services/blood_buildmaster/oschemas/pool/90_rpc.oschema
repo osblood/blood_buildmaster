@@ -1,0 +1,9 @@
+service PoolApi {
+  version:     "0.1.0"
+  description: "The drop pool of the builds: its members, and the files of our Rust builds in it. The router is that of the setting BLOOD_BUILDMASTER_POOL_HERO, else our own; it decides whether we may."
+
+  pool_state(pool: str)              -> PoolState    # admin
+  pool_member_set(req: PoolMemberReq) -> PoolState   # admin; all three false takes it off
+  pool_files(pool: str)              -> [PoolFile]   # admin; SLOW; the files of our done builds
+  pool_drop_remove(build_sid: str)   -> u32          # admin; the files of one ended build; how many
+}

@@ -1,0 +1,2 @@
+/// Calls to hero_router: its drop pools.
+Package { name: "router", deps: [Dep { name: "rpcbin" }] }

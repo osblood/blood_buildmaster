@@ -1,0 +1,7 @@
+service LocksApi {
+  version:     "0.1.0"
+  description: "Bring the lock files of repositories up to date, and push them. On its own only with the setting BLOOD_BUILDMASTER_LOCKS_EVERY_MIN, for the repositories with the tag `locks`."
+
+  lock_start(req: LockReq)     -> LockRun   # ASYNC→lock_run_get; admin; one at a time
+  lock_cancel(run_sid: str)    -> bool      # admin; false=had ended; what was pushed stays
+}

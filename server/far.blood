@@ -87,9 +87,9 @@ priv fn place(b: buildmaster.build.Build) needs { Home, sql.Db, store.Place, std
     let why: Vec<str> = []
     for m in store.all<buildmaster.builders.Builder>()? {
         if !m.enabled { continue }
-        match (try ask_state(m)) {
+        match (try buildmaster.builders.found_state(m)) {
             .Err(f) => why.push("${m.name}: ${f.text}"),
-            .Ok(s) => match fits(b, s) {
+            .Ok((m, s)) => match fits(b, s) {
                 .Err(no) => why.push("${m.name} $no"),
                 .Ok(free) => if best is .None || (best is .Some((_, most)) && free > most) { best = .Some((m.clone(), free)) },
             },

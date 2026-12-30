@@ -1,0 +1,9 @@
+service PromotionApi {
+  version:     "0.1.0"
+  description: "Move repositories from development to integration to main, after a build and the tests of the very commit."
+
+  promotion_start(req: PromotionReq)           -> Promotion         # ASYNC→promotion_get; admin; one at a time
+  promotion_cancel(promotion_sid: str)         -> bool              # admin; false=had ended; what was moved stays moved
+  promotion_log_read(req: PromotionLogRead)    -> PromotionLogPart  @readonly
+  push_setup()                                 -> PushSetup         # admin; makes the signing key when there is none
+}

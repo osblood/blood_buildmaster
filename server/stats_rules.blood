@@ -1,0 +1,24 @@
+/// The rules of `stats` that its schema cannot say.
+namespace buildmaster.stats
+
+impl store.Rules for BuildStat {}
+
+/// The smallest of `sorted` that at least `percent` of them do not exceed; 0 of none.
+pub fn part_at(sorted: Vec<u64>, percent: u64) -> u64 {
+    if sorted.is_empty() { return 0 }
+    sorted[std.num.max((sorted.len() * percent + 99) / 100, 1) - 1]
+}
+
+pub fn group_of(name: str, rows: Vec<BuildStat>) -> StatsGroup {
+    let g = StatsGroup { name: name.clone(), total: rows.len().to_u32(), done: 0, failed: 0, cancelled: 0, ran_p50_s: 0, ran_p95_s: 0 }
+    let ran: Vec<u64> = []
+    for r in rows { match r.state { "done" => { g.done += 1; ran.push(r.ran_s) }, "cancelled" => g.cancelled += 1, _ => g.failed += 1 } }
+    ran.sort()
+    g.ran_p50_s = part_at(ran, 50)
+    g.ran_p95_s = part_at(ran, 95)
+    g
+}
+
+test "half and nearly all of a few numbers" {
+    assert part_at([], 50) == 0 && part_at([7], 95) == 7 && part_at([1, 2, 3, 4], 50) == 2 && part_at([1, 2, 3, 4], 95) == 4
+}

@@ -1,0 +1,8 @@
+# blood_buildmaster.promotion — moving repositories from one branch to the next
+
+Channel = "development" | "integration" | "main"
+
+PromotionState = "queued" | "checking" | "running" | "done" | "failed" | "cancelled"
+
+# checked=it can be moved; already_there=target has all of source; skipped=an earlier one failed, or it was cancelled
+StepState = "waiting" | "checked" | "moving" | "moved" | "already_there" | "failed" | "skipped"

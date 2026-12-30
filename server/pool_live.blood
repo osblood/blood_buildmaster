@@ -1,0 +1,101 @@
+/// The methods of `pool`: they ask the router that has the pool, which decides whether we may.
+namespace buildmaster.pool
+
+priv fn hero() -> str needs { buildmaster.Home } { let h = buildmaster.Home.places().pool_hero; if h.is_empty() { buildmaster.LOCAL } else { h } }
+
+priv fn state_of(pool: str, hero: str) -> PoolState needs { router.DroppoolCalls } fails { rpcbin.Fault } {
+    let info = router.DroppoolCalls.pool_info(pool)?
+    let members = [PoolMember {
+        key: v.member.key.clone(), label: (v.member.label ?? "").clone(), admin: v.member.roles.admin, writer: v.member.roles.writer, stores: v.member.roles.pool_node,
+        joined: v.member.node_state is .Some(.Active), quota_mb: v.quota_mbytes ?? 0, stored_mb: v.stored_mbytes ?? 0, last_seen: v.last_seen,
+    } for v in router.DroppoolCalls.member_view_list(pool)?]
+    PoolState { name: pool.clone(), hero: hero.clone(), copies: info.default_copies.to_u32(), max_file_mb: info.max_drop_mbytes, members }
+}
+
+/// The same files, with how many copies the pool has of each.
+priv fn located(pool: str, files: Vec<PoolFile>) -> Vec<PoolFile> needs { router.DroppoolCalls } fails { rpcbin.Fault } {
+    let out = files.clone()
+    for i in 0..out.len() {
+        match (try router.DroppoolCalls.drop_locate(router.DropRef { pool: pool.clone(), hash: out[i].drop.clone() })) {
+            .Ok(x) => out[i].copies = x.holders.len().to_u32(),
+            .Err(f) => if !is_absent(f) { fail f },
+        }
+    }
+    out
+}
+
+/// Takes the files out of the pool; how many.
+priv fn taken_out(files: Vec<(str, str)>) -> u32 needs { router.DroppoolCalls } fails { rpcbin.Fault } {
+    for (pool, hash) in files { router.DroppoolCalls.drop_delete(router.DropRef { pool: pool.clone(), hash: hash.clone() })? }
+    files.len().to_u32()
+}
+
+priv fn late(hero: str) -> rpcbin.Fault { buildmaster.late("hero_router", hero) }
+
+/// Whether the pool has none of it: an answer that says so, and not one that did not come.
+priv fn is_absent(f: rpcbin.Fault) -> bool { !buildmaster.is_down(f) && (f.code == -32002 || f.code == NO_DROP) }
+/// What the drop pool says of a file that its index does not have.
+priv const NO_DROP: i64 = -32042
+
+pub layer PoolApi.Live: PoolApi needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
+    fn pool_state(pool: str) -> PoolState fails { rpcbin.Fault } {
+        let h = hero()
+        try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+            let at = buildmaster.open_at(h, "hero_router")?
+            defer { buildmaster.close_at(at) }
+            provide { router.DroppoolCalls.Remote(at) } { state_of(pool, h)? }
+        } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+    }
+
+    fn pool_member_set(req: PoolMemberReq) -> PoolState fails { rpcbin.Fault } {
+        if !buildmaster.is_hero(req.key) { fail store.refused("key: that of a router, 64 hexadecimal digits") }
+        let h = hero()
+        try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+            let at = buildmaster.open_at(h, "hero_router")?
+            defer { buildmaster.close_at(at) }
+            provide { router.DroppoolCalls.Remote(at) } {
+                let row = router.Member { pool: req.pool.clone(), key: req.key.clone(), roles: router.Roles {} }
+                for m in router.DroppoolCalls.member_list_full()? { if m.pool == req.pool && m.key == req.key { row = m.clone() } }
+                row.roles = router.Roles { admin: req.admin, writer: req.writer, pool_node: req.stores }
+                if !req.label.is_empty() { row.label = .Some(req.label.clone()) }
+                let _ = router.DroppoolCalls.member_set(row)?
+                state_of(req.pool, h)?
+            }
+        } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+    }
+
+    fn pool_files(pool: str) -> std.Vec<PoolFile> fails { rpcbin.Fault } {
+        let h = hero()
+        let mine: Vec<PoolFile> = []
+        for b in store.having<buildmaster.build.Build>([store.word_cell("state", "done")])? {
+            let sid = (b.sid ?? "").clone()
+            let repo = b.repo.clone()
+            for f in b.files.clone() { if !(f.drop ?? "").is_empty() && (f.pool ?? "") == pool { mine.push(PoolFile { build_sid: sid.clone(), repo: repo.clone(), name: f.name.clone(), drop: (f.drop ?? "").clone(), copies: 0 }) } }
+        }
+        try { with_timeout(std.time.millis(6 * buildmaster.PATIENCE_MS)) {
+            let at = buildmaster.open_at(h, "hero_router")?
+            defer { buildmaster.close_at(at) }
+            provide { router.DroppoolCalls.Remote(at) } { located(pool, mine)? }
+        } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+    }
+
+    fn pool_drop_remove(build_sid: str) -> u32 fails { rpcbin.Fault } {
+        let b = store.get<buildmaster.build.Build>(build_sid)?
+        if b.ended_at is .None { fail store.refused("it has not ended") }
+        // The same file can be of another build too: then it stays.
+        let others: Vec<str> = []
+        for x in store.all<buildmaster.build.Build>()? { if x.sid != b.sid { for f in x.files { if f.drop is .Some(d) { others.push(d.clone()) } } } }
+        let mine = [((f.pool ?? "").clone(), (f.drop ?? "").clone()) for f in b.files if !(f.drop ?? "").is_empty() && !others.contains(f.drop ?? "")]
+        if mine.is_empty() { return 0 }
+        let h = hero()
+        let gone = try { with_timeout(std.time.millis(6 * buildmaster.PATIENCE_MS)) {
+            let at = buildmaster.open_at(h, "hero_router")?
+            defer { buildmaster.close_at(at) }
+            provide { router.DroppoolCalls.Remote(at) } { taken_out(mine)? }
+        } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+        let x = b.clone()
+        x.files = [f.clone() for f in b.files if f.drop is .None || others.contains(f.drop ?? "")]
+        buildmaster.saved<buildmaster.build.Build>(x)?
+        gone
+    }
+}

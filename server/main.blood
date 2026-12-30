@@ -21,6 +21,23 @@ priv const OWN: str = "
   builders             the machines that build Rust, asked now
   builder-add NAME KEY    a machine, by the key of its router
   builder-remove NAME     take it off the list
+  tags                 the groups of repositories
+  tag REPO TAG,TAG     the tags of a repository; - takes all away
+  tags-defaults        add the tags that hero_build_master begins with
+  tag-build TAG [REF]  build all repositories with a tag; --test, --force
+  promote FROM TO REPO..   move repositories up: development, integration, main
+        --dry-run (only look)   --tag TAG (and all with that tag)
+  promotions           the newest ones
+  promotion SID        one, with its steps;  promotion-log SID, promotion-cancel SID
+  push-setup           whether we can push, and the key that signs our commits
+  locks REPO..         move lock files to the newest commits, build, test and push
+        --dry-run (only say what is behind)   --tag TAG   --branch NAME (development)
+  lock-runs            the newest ones;  lock-run SID, lock-cancel SID
+  pool [NAME]          the drop pool of the builds and its members (hero_builds)
+  pool-member KEY ROLES LABEL   admin,writer,stores or none
+  pool-files [NAME]    the files of our builds in it
+  stats [HOURS]        how many builds went well, and how long they took (24)
+  pool-remove SID      take the files of a build out of it
 "
 
 /// `COMMIT` is in `stamp.blood`, which `make` writes.
@@ -30,7 +47,7 @@ priv fn about(carried: rpcbin.Carried) -> command_line.About { command_line.Abou
 priv fn short(full: str) -> str { let parts = full.split("/"); if parts.len() == 3 { "${parts[1]}/${parts[2]}" } else { "" } }
 
 /// Rows that only the workers write, and what would write rows past our rules.
-priv const CLOSED: [str; 4] = ["build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed"]
+priv const CLOSED: [str; 7] = ["stats/build_stat_set", "build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed", "promotion/promotion_set", "locks/lock_run_set"]
 
 /// Reading is for everybody whom the router lets in. A build runs the code of others on this machine, so asking for one is for an admin.
 priv fn may_call(m: rpcbin.Method, who: rpcbin.SessionInfo) fails { rpcbin.Fault } {
@@ -41,7 +58,7 @@ priv fn may_call(m: rpcbin.Method, who: rpcbin.SessionInfo) fails { rpcbin.Fault
 /// Not while it waits for another Hero, or writes in steps of its own.
 priv fn in_transaction(m: rpcbin.Method) -> bool {
     if m.reads { return false }
-    match short(m.full) { "build/build_cancel" | "build/build_remove" | "builders/builder_check" => false, _ => true }
+    match short(m.full) { "build/build_cancel" | "build/build_remove" | "builders/builder_check" | "builders/builders_state" | "promotion/push_setup" | "pool/pool_state" | "pool/pool_files" | "pool/pool_member_set" | "pool/pool_drop_remove" => false, _ => true }
 }
 
 /// What runs for each call. A call that writes is one transaction: all of it, or nothing.
@@ -65,6 +82,11 @@ priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> 
             buildmaster.build.BuildRows.Stored, buildmaster.build.BuildApi.Live,
             buildmaster.builders.BuildersRows.Stored, buildmaster.builders.BuildersApi.Live,
             buildmaster.trial.TrialRows.Stored, buildmaster.trial.TrialApi.Live,
+            buildmaster.tags.TagsRows.Stored, buildmaster.tags.TagsApi.Live,
+            buildmaster.promotion.PromotionRows.Stored, buildmaster.promotion.PromotionApi.Live,
+            buildmaster.locks.LocksRows.Stored, buildmaster.locks.LocksApi.Live,
+            buildmaster.pool.PoolApi.Live,
+            buildmaster.stats.StatsRows.Stored, buildmaster.stats.StatsApi.Live,
         } { rpc_dispatch(index, who, params)? }
     }
 }
@@ -81,6 +103,9 @@ priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
 priv fn stop_all(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } {
     while std.sync.Atomic.load(stopping, .Acquire) {
         for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")]) ?? [] { if b.builder == "local" { let _ = stop_here(b.sid ?? "") } }
+        for p in store.having<buildmaster.promotion.Promotion>([store.word_cell("state", "running")]) ?? [] { let _ = stop_here("promotion_${p.sid ?? ""}") }
+        for p in store.having<buildmaster.promotion.Promotion>([store.word_cell("state", "checking")]) ?? [] { let _ = stop_here("promotion_${p.sid ?? ""}") }
+        for r in store.having<buildmaster.locks.LockRun>([store.word_cell("state", "running")]) ?? [] { let _ = stop_here("locks_${r.sid ?? ""}") }
         std.tasks.sleep(std.time.millis(100)) ?? ()
     }
 }
@@ -91,6 +116,9 @@ priv fn run(server: rpcbin.Server) -> u8
     fails { std.sys.IoError, rpcbin.Fault }
 {
     recover()?
+    buildmaster.promotion.recover()?
+    buildmaster.locks.recover()?
+    buildmaster.stats.forget()?
     let stopping = std.sync.Atomic.new(false)
     let watch = rpcbin.stop_signals()?
     let code: u8 = scope {
@@ -99,6 +127,7 @@ priv fn run(server: rpcbin.Server) -> u8
         let books = fork { work_here(true, stopping) }
         let far = fork { follow() }
         let trials = fork { buildmaster.trial.work() }
+        let moves = fork { move_things() }
         let code = listen(server, watch)
         // What runs here ends with us, and begins again at the next start.
         std.sync.Atomic.store(stopping, true, .Release)
@@ -109,6 +138,7 @@ priv fn run(server: rpcbin.Server) -> u8
         let _ = std.tasks.Task.join(move killer)
         std.tasks.Task.cancel(move far)
         std.tasks.Task.cancel(move trials)
+        std.tasks.Task.cancel(move moves)
         std.tasks.Task.cancel(move disk)
         code
     }
@@ -124,7 +154,7 @@ priv fn serve(about: command_line.About) -> u8
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
     let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
-    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0" }
+    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0", pool_hero: setting(home, "BLOOD_BUILDMASTER_POOL_HERO") }
     try {
         std.sys.Fs.make_dir_all("$folder/builds")?
         provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0), Home.At(places) } {
@@ -132,6 +162,10 @@ priv fn serve(about: command_line.About) -> u8
             buildmaster.build.open_rows()?
             buildmaster.builders.open_rows()?
             buildmaster.trial.open_rows()?
+            buildmaster.tags.open_rows()?
+            buildmaster.promotion.open_rows()?
+            buildmaster.locks.open_rows()?
+            buildmaster.stats.open_rows()?
             run(server)?
         }
     } catch {

@@ -1,0 +1,134 @@
+/// The calls to hero_router that we make. Written by `scripts/clients.py`. Do not edit: it is written again.
+namespace router
+
+/// storage class of a pool: ssd or hdd
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum Disk {
+    Ssd,
+    Hdd,
+}
+
+/// Names one blob in one pool
+@derive(rpcbin.Wire, std.Json)
+pub struct DropRef {
+    /// local pool or KnownPool name
+    pub pool: str = "",
+    /// 48-hex
+    pub hash: str = "",
+}
+
+/// A node holding a copy of a drop
+@derive(rpcbin.Wire, std.Json)
+pub struct Holder {
+    /// 64-hex pool node key
+    pub node: str = "",
+    /// when it stored it
+    pub since: rpcbin.Time,
+}
+
+/// Pool nodes only; _set/_delete admin-gated (last admin/pool_node protected).
+@derive(rpcbin.Wire, std.Json)
+pub struct Member {
+    /// pool name
+    pub pool: str = "",
+    /// 64-hex router key; unique per pool
+    pub key: str,
+    /// all false=remove; pool_node=true sends invite
+    pub roles: Roles,
+    pub label: std.Option<str> = .None,
+    /// set when roles.pool_node=true
+    pub node_state: std.Option<NodeState> = .None,
+    /// 7d after role_set while invited
+    pub invite_expires: std.Option<rpcbin.Time> = .None,
+    /// Given by the server: empty makes a new row.
+    pub sid: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub created_at: std.Option<str> = .None,
+    /// Seconds since 1970. Set by the server.
+    pub updated_at: std.Option<str> = .None,
+}
+
+/// Member with storage figures
+@derive(rpcbin.Wire, std.Json)
+pub struct MemberView {
+    /// the member
+    pub member: Member,
+    /// MiB; ?=not pool node
+    pub quota_mbytes: std.Option<u64> = .None,
+    /// MiB; ?=not pool node
+    pub stored_mbytes: std.Option<u64> = .None,
+    pub last_seen: std.Option<rpcbin.Time> = .None,
+}
+
+/// invited=pending acceptance (7d expiry) | active=accepted pool node
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum NodeState {
+    Invited,
+    Active,
+}
+
+/// Index entry: one blob in a pool and who holds it
+@derive(rpcbin.Wire, std.Json)
+pub struct PoolDrop {
+    /// pool name
+    pub pool: str = "",
+    /// 48-hex BLAKE3-192
+    pub hash: str = "",
+    /// bytes
+    pub size: u64 = 0,
+    pub copies: u8 = 0,
+    /// recently seen first
+    pub holders: std.Vec<Holder> = [],
+}
+
+/// Pool settings and its pool nodes
+@derive(rpcbin.Wire, std.Json)
+pub struct PoolInfo {
+    /// pool name
+    pub name: str = "",
+    /// storage class
+    pub disk: Disk,
+    /// MiB
+    pub max_drop_mbytes: u64 = 0,
+    pub default_copies: u8 = 0,
+    /// recently seen first
+    pub pool_nodes: std.Vec<PoolNodeInfo> = [],
+}
+
+/// A node that stores drops of a pool
+@derive(rpcbin.Wire, std.Json)
+pub struct PoolNodeInfo {
+    /// 64-hex router key
+    pub key: str,
+    pub label: std.Option<str> = .None,
+    pub last_seen: std.Option<rpcbin.Time> = .None,
+}
+
+/// What a member may do in a pool
+@derive(std.Copy, rpcbin.Wire, std.Json)
+pub struct Roles {
+    /// manages members & pool settings
+    pub admin: bool = false,
+    /// adds/deletes drops
+    pub writer: bool = false,
+    /// stores drops & holds index
+    pub pool_node: bool = false,
+}
+
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "droppool")
+pub shareable service DroppoolCalls {
+    fn pool_info(name: str) -> PoolInfo fails { rpcbin.Fault }
+    fn member_view_list(pool: str) -> std.Vec<MemberView> fails { rpcbin.Fault }
+    @rpcbin.Op(reads: true)
+    fn member_list_full() -> std.Vec<Member> fails { rpcbin.Fault }
+    fn member_set(data: Member) -> str fails { rpcbin.Fault }
+    fn member_delete(sid: str) -> bool fails { rpcbin.Fault }
+    fn drop_locate(req: DropRef) -> PoolDrop fails { rpcbin.Fault }
+    fn drop_delete(req: DropRef) fails { rpcbin.Fault }
+}
+
+/// What each call is known by at a service named `hero_router`: a test holds ours against it.
+pub const IDS: [(str, str, str); 7] = [("droppool", "pool_info", "94fc9560c9aec91a"), ("droppool", "member_view_list", "a93a6038d11bfede"), ("droppool", "member_list_full", "0b6fed90a2970530"), ("droppool", "member_set", "9b5996f5263e238d"), ("droppool", "member_delete", "f44429f71384c039"), ("droppool", "drop_locate", "e77c98813986dfd0"), ("droppool", "drop_delete", "292a6bb8203f6d73")]

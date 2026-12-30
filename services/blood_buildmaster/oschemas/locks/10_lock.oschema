@@ -1,0 +1,34 @@
+# blood_buildmaster.locks — lock files moved to the newest commit of what they name
+
+LockState = "queued" | "running" | "done" | "failed" | "cancelled"
+
+# updated=moved and pushed; behind=it would move (dry_run)
+LockRowState = "waiting" | "current" | "behind" | "updated" | "failed" | "skipped"
+
+LockRow = {
+  repo:   str
+  state:  LockRowState
+  commit: str      # head of the branch after it
+  moved:  [str]    # "<owner/name> <old> -> <new>", 7 digits each
+  error?: str
+}
+
+# LockRun [rootobject]
+# Written by the service only. Cargo.lock: the Hero dependencies. lib.rev: blood_lib.
+LockRun = {
+  branch:      str
+  dry_run:     bool
+  state:       LockState @index
+  asked_by:    str          # box, a router key, or schedule
+  started_at?: otime
+  ended_at?:   otime
+  error?:      str
+  rows:        [LockRow]    # what others build on first
+}
+
+LockReq = {
+  repos:   [str]                  # owner/name
+  tag?:    str                    # and all repositories with this tag
+  branch:  str = "development"    # development | integration | main
+  dry_run: bool                   # only say what would move
+}

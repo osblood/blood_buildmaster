@@ -32,7 +32,10 @@ pub fn box_of(p: Places, job: Job) -> sal.ContainerSpec {
 }
 
 /// One program of a build: in a container when there is an image for it, else here.
-pub fn run_step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
+pub fn run_step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } { run_step_with(job, folder, words, Map.new())? }
+
+/// The same, with more in the environment of the container: only for a program that runs nothing of the repository.
+pub fn run_step_with(job: Job, folder: str, words: Vec<str>, more: Map<str, str>) needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
     let p = Home.places()
     if p.build_image.is_empty() {
         if p.is_root { fail Stopped { text: "as root a build runs only in a container: set BLOOD_BUILDMASTER_BUILD_IMAGE (make image)" } }
@@ -41,6 +44,8 @@ pub fn run_step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Pr
     }
     let name = build_container(job.sid)
     let line: Vec<str> = [seen_as(p, job.work, w) for w in words]
+    let env = box_env()
+    for (k, v) in more.entries() { let _ = env.insert(k.clone(), v.clone()) }
     step(job, job.work, ["chown", "-hR", OWNER, "--", job.work.clone(), p.log_of(job.sid)])?
     let r = try {
         with_timeout(std.time.millis(LIMIT_MS + 120_000)) {
@@ -52,7 +57,7 @@ pub fn run_step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Pr
                 buildmaster.trial.finished(made.op_id)?
                 let all: Vec<str> = ["sh", "-c", "cd \"$$1\" && shift && echo \"+ $$*\" >> /log && exec \"$$@\" >> /log 2>&1 < /dev/null", "sh", seen_as(p, job.work, folder)]
                 for w in line { all.push(w.clone()) }
-                let r = buildmaster.trial.exec(name, all, box_env(), LIMIT_MS.to_u64())?
+                let r = buildmaster.trial.exec(name, all, env, LIMIT_MS.to_u64())?
                 // Always gone before we go on, and also after a failure (`stop_here`): nothing may still write in the work folder.
                 buildmaster.trial.remove_one(name)?
                 r
@@ -69,7 +74,7 @@ pub fn run_step(job: Job, folder: str, words: Vec<str>) needs { Home, std.sys.Pr
 priv fn left(build_sid: str) -> str needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } { if stop_here(build_sid) { "" } else { "; ${build_container(build_sid)} may still run" } }
 
 /// What a build in a container gets from us: no setting, no token, and no way to ask for one.
-priv const BOX_ENV: [(str, str); 7] = [("HOME", "/home/build"), ("USER", "build"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PATH_CODE", INSIDE), ("GIT_TERMINAL_PROMPT", "0"), ("PATH", "/home/build/.local/blood:/usr/local/bin:/usr/bin:/bin")]
+priv const BOX_ENV: [(str, str); 7] = [("HOME", "/home/build"), ("USER", "build"), ("LANG", "C.UTF-8"), ("TERM", "dumb"), ("PATH_CODE", INSIDE), ("GIT_TERMINAL_PROMPT", "0"), ("PATH", "/home/build/.local/blood:/home/build/.cargo/bin:/usr/local/bin:/usr/bin:/bin")]
 
 priv fn box_env() -> Map<str, str> {
     let out: Map<str, str> = Map.new()

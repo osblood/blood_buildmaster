@@ -1,0 +1,38 @@
+# blood_buildmaster.pool — the drop pool that Rust builds leave their files in
+
+PoolMember = {
+  key:         str    # 64-hex router key
+  label:       str
+  admin:       bool
+  writer:      bool
+  stores:      bool   # a pool node
+  joined:      bool   # false=invited, or stores nothing
+  quota_mb:    u64
+  stored_mb:   u64
+  last_seen?:  otime
+}
+
+PoolState = {
+  name:        str
+  hero:        str             # the router that was asked: its key, or local
+  copies:      u32             # of each file
+  max_file_mb: u64
+  members:     [PoolMember]
+}
+
+PoolMemberReq = {
+  pool:   str = "hero_builds"
+  key:    str
+  label:  str
+  admin:  bool
+  writer: bool
+  stores: bool    # invites it; it has to accept with a quota
+}
+
+PoolFile = {
+  build_sid: str
+  repo:      str
+  name:      str
+  drop:      str    # 48-hex
+  copies:    u32    # 0=the pool does not have it
+}
