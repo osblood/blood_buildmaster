@@ -27,13 +27,14 @@ blood_buildmaster try <sid> '/build/hpub --info'
 
 ## The app Builds
 
-In the Navigator, out of this program: ask for a build of one repository or of a group, follow its log, stop it, build again, and see the builders and how the builds of a week went. It is in `services/blood_buildmaster/happs/builds` (Hero Navigator) and, the same, in `happs2/builds` (`hnav`).
+In the Navigator, out of this program: ask for a build of one repository or of a group, follow its log, stop it, build again, move repositories to the next branch, update lock files, and see the builders and how the builds of a week went. It is in `services/blood_buildmaster/happs/builds` (Hero Navigator) and, the same, in `happs2/builds` (`hnav`).
 
 ```bash
-hnav --app blood_buildmaster/builds
+hnav --app blood_buildmaster/builds      # that of this Hero
+hnav root:blood_buildmaster/builds       # that of the Hero that you call root
 ```
 
-Asking for a build needs an admin there. Files are saved with the command that the app copies; promotions and lock moves are only on the command line, for they push.
+Asking for something needs an admin there. A promotion and a lock update begin as "only look, change nothing"; without that they push to the Forge, which needs the push token on that Hero. Files are saved with the command that the app copies.
 
 ## How it works
 

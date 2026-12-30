@@ -1,10 +1,12 @@
-# Builds: what was built, the machines that build, and how the builds went.
+# Builds: what was built, what moved to the next branch, the lock files, the machines that build, and how the builds went.
 view main "Builds"
 
 use blood_buildmaster.build
 use blood_buildmaster.builders
 use blood_buildmaster.tags
 use blood_buildmaster.stats
+use blood_buildmaster.promotion
+use blood_buildmaster.locks
 
 state tab: string = "builds" route
 # The form for a new build. `what` is "repo", or "group" for all repositories with a tag.
@@ -18,9 +20,17 @@ state f_path: string = ""
 state f_test: bool = false
 state f_force: bool = false
 state hours: string = "168"
+# The form for a promotion ("promotions") or a lock update ("locks").
+state moving: string = ""
+state m_repo: string = ""
+state m_from: string = "development"
+state m_to: string = "integration"
+state m_branch: string = "development"
+state m_look: bool = true
+state push_trouble: string = ""
 
 query builds = blood_buildmaster.build.build_search(req={limit=200})
-    when tab == "builds"
+    when tab == "builds" or asking or moving != ""
     refresh every 5s
 query machines = blood_buildmaster.builders.builders_state()
     when tab == "builders"
@@ -29,11 +39,18 @@ query groups = blood_buildmaster.tags.tag_list()
 query numbers = blood_buildmaster.stats.stats_summary(req={hours=int(hours)})
     when tab == "numbers"
 
+query moves = blood_buildmaster.promotion.promotion_list_full()
+    when tab == "promotions"
+    refresh every 5s
+query updates = blood_buildmaster.locks.lock_run_list_full()
+    when tab == "locks"
+    refresh every 5s
+
 let rows = builds.?value.orValue([])
 let tags = groups.?value.orValue([])
 let known = (tags.map(t, t.repos).flatten() + rows.map(b, b.repo)).distinct()
 
-fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "running" ? "Running" : (s == "queued" ? "Waiting" : "Stopped")))
+fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "running" ? "Running" : (s == "queued" ? "Waiting" : (s == "checking" ? "Checking" : "Stopped"))))
 fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ")
 fn took(s: int) -> string = s < 60 ? string(s) + " s" : string(s / 60) + " min " + string(s % 60) + " s"
 
@@ -50,8 +67,43 @@ action ask_group = call blood_buildmaster.tags.tag_build(req={tag=f_tag, git_ref
         reload builds
     on err: toast danger ("The builds did not start: " + err.message)
 
+# Can it push? Without that only a look works.
+action setup = call blood_buildmaster.promotion.push_setup()
+    on ok: set push_trouble = result.problem
+    on err: set push_trouble = err.message
+
+action promote = call blood_buildmaster.promotion.promotion_start(req={repos=(what == "repo" ? [m_repo.trim()] : []), tag=(what == "group" ? f_tag : ""), from=(m_from == "integration" ? "integration" : "development"), to=(m_to == "main" ? "main" : "integration"), dry_run=m_look})
+    on ok
+        set moving = ""
+        go promotion(sid=string(result.?sid.orValue("0000")))
+    on err: toast danger ("The promotion did not start: " + err.message)
+
+action update_locks = call blood_buildmaster.locks.lock_start(req={repos=(what == "repo" ? [m_repo.trim()] : []), tag=(what == "group" ? f_tag : ""), branch=m_branch, dry_run=m_look})
+    on ok
+        set moving = ""
+        go lock_run(sid=string(result.?sid.orValue("0000")))
+    on err: toast danger ("The update did not start: " + err.message)
+
+action open_move(kind: string) = local
+    do
+        set what = "repo"
+        set m_repo = ""
+        set f_tag = ""
+        set m_from = "development"
+        set m_to = "integration"
+        set m_branch = "development"
+        set m_look = true
+        set moving = kind
+        setup()
+
 Column gap=4 padding=5
     PageHead "Builds" sub="Programs in Blood and Rust, made by the builders"
+        if tab == "promotions"
+            Button "New promotion" icon="arrow-up"
+                on click: open_move(kind="promotions")
+        if tab == "locks"
+            Button "Update lock files" icon="refresh-cw"
+                on click: open_move(kind="locks")
         Button "New build" tone=primary icon="plus"
             on click
                 set what = "repo"
@@ -63,7 +115,7 @@ Column gap=4 padding=5
                 set f_test = false
                 set f_force = false
                 set asking = true
-    Segmented options=["builds", "builders", "numbers"] labels=["Builds", "Builders", "Numbers"] value<=>tab
+    Segmented options=["builds", "promotions", "locks", "builders", "numbers"] labels=["Builds", "Promotions", "Lock files", "Builders", "Numbers"] value<=>tab
     if tab == "builds"
         LoadError of=builds title="Could not read the builds" method="blood_buildmaster.build.build_search" retry=true
             on retry: reload builds
@@ -91,6 +143,44 @@ Column gap=4 padding=5
                 Pill word_of(string(b.state)) tone=(b.state == "done" ? "success" : (b.state == "failed" ? "danger" : (b.state == "running" ? "warning" : "neutral")))
             empty
                 EmptyState "Nothing was built yet. Ask for the first build." icon="wrench"
+    elif tab == "promotions"
+        LoadError of=moves title="Could not read the promotions" method="blood_buildmaster.promotion.promotion_list_full" retry=true
+            on retry: reload moves
+        Table moves.?value.orValue([]).sortBy(p, 0 - p.?started_at.orValue(0)) as p key=string(p.?sid.orValue("0000")) placeholder="Find a repository" loading=moves.loading page_size=25
+            on select: go promotion(sid=key)
+            Col "Repositories" by=p.repos.join(" ")
+                Text (size(p.repos) == 1 ? p.repos[0] : string(size(p.repos)) + " repositories") weight=medium
+            Col "Move" by=(string(p.from) + string(p.to))
+                Text (string(p.from) + " to " + string(p.to))
+            Col "" by=(p.dry_run ? "look" : "")
+                Text (p.dry_run ? "Only a look" : "") tone=mut
+            Col "Began" by=p.?started_at.orValue(0)
+                Text when_of(p.?started_at.orValue(0)) size=12
+            Col "State" by=word_of(string(p.state))
+                Pill word_of(string(p.state)) tone=(p.state == "done" ? "success" : (p.state == "failed" ? "danger" : (p.state == "running" or p.state == "checking" ? "warning" : "neutral")))
+            empty
+                EmptyState "Nothing was moved to a next branch yet" icon="arrow-up"
+    elif tab == "locks"
+        LoadError of=updates title="Could not read the updates" method="blood_buildmaster.locks.lock_run_list_full" retry=true
+            on retry: reload updates
+        Table updates.?value.orValue([]).sortBy(u, 0 - u.?started_at.orValue(0)) as u key=string(u.?sid.orValue("0000")) placeholder="Find a repository" loading=updates.loading page_size=25
+            on select: go lock_run(sid=key)
+            Col "Repositories" by=u.rows.map(r, r.repo).join(" ")
+                Text (size(u.rows) == 1 ? u.rows[0].repo : string(size(u.rows)) + " repositories") weight=medium
+            Col "Branch" by=u.branch
+                Text u.branch
+            Col "Updated" by=size(u.rows.filter(r, r.state == "updated")) align=right
+                Text string(size(u.rows.filter(r, r.state == "updated")))
+            Col "Behind" by=size(u.rows.filter(r, r.state == "behind")) align=right
+                Text string(size(u.rows.filter(r, r.state == "behind")))
+            Col "" by=(u.dry_run ? "look" : "")
+                Text (u.dry_run ? "Only a look" : "") tone=mut
+            Col "Began" by=u.?started_at.orValue(0)
+                Text when_of(u.?started_at.orValue(0)) size=12
+            Col "State" by=word_of(string(u.state))
+                Pill word_of(string(u.state)) tone=(u.state == "done" ? "success" : (u.state == "failed" ? "danger" : (u.state == "running" ? "warning" : "neutral")))
+            empty
+                EmptyState "No lock files were updated yet" icon="refresh-cw"
     elif tab == "builders"
         LoadError of=machines title="Could not ask the builders" method="blood_buildmaster.builders.builders_state" retry=true
             on retry: reload machines
@@ -174,3 +264,40 @@ Column gap=4 padding=5
                         ask()
                     else
                         ask_group()
+    Modal title=(moving == "locks" ? "Update lock files" : "New promotion") open=(moving != "") width=560
+        on close: set moving = ""
+        Column gap=3
+            Field (moving == "locks" ? "Update" : "Move")
+                Segmented options=["repo", "group"] labels=["One repository", "A group"] value<=>what
+            if what == "repo"
+                Field "Repository"
+                    SearchSelect options=known.map(k, {key=k, label=k}) multi=false free=true value=(m_repo == "" ? [] : [m_repo]) placeholder="lhumina_code/hero_proc"
+                        on change: set m_repo = value.first().orValue("")
+            else
+                Field "Group"
+                    Select options=tags.map(t, t.tag) labels=tags.map(t, t.tag + " (" + string(size(t.repos)) + ")") value<=>f_tag
+            if moving == "locks"
+                Field "Branch"
+                    Segmented options=["development", "integration", "main"] labels=["development", "integration", "main"] value<=>m_branch
+            else
+                Field "From"
+                    Segmented options=["development", "integration"] labels=["development", "integration"] value<=>m_from
+                Field "To"
+                    Segmented options=(m_from == "integration" ? ["main"] : ["integration", "main"]) labels=(m_from == "integration" ? ["main"] : ["integration", "main"]) value<=>m_to
+            Checkbox "Only look, change nothing" value<=>m_look
+            if not m_look
+                if push_trouble != ""
+                    Alert push_trouble title="This Hero cannot push to the Forge" tone=warning
+                else
+                    Alert (moving == "locks" ? "Each lock file is built and tested, and pushed to " + m_branch + "." : "Each repository is built and tested, and pushed to " + (m_from == "integration" ? "main" : m_to) + ".") title="This changes the repositories on the Forge" tone=info
+        slot actions
+            Button "Cancel"
+                on click: set moving = ""
+            Button (m_look ? "Look" : (moving == "locks" ? "Update and push" : "Move and push")) tone=primary disabled=((what == "repo" and not m_repo.contains("/")) or (what == "group" and f_tag == "") or (not m_look and push_trouble != "") or promote.running or update_locks.running)
+                on click
+                    if m_from == "integration"
+                        set m_to = "main"
+                    if moving == "locks"
+                        update_locks()
+                    else
+                        promote()
