@@ -84,7 +84,7 @@ blood_buildmaster pool                                    # who may write in the
 
 ## What it leaves out
 
-The Rust build master (`hero_build_master`) also passes on the whole API of the Forge (users, issues, pull requests), serves the files of each branch to browsers, and updates the builders. None of that is here. A promotion here opens no pull request: it pushes, so a branch that only takes pull requests refuses it.
+The Rust build master (`hero_build_master`) also passes on the whole API of the Forge (users, issues, pull requests), serves the files of each branch to browsers and to `lab`, builds what is pushed to the Forge (its webhook), and updates the builders. None of that is here. There is also no builder in Blood yet: each program is made by a `hero_builder`. A promotion here opens no pull request: it pushes, so a branch that only takes pull requests refuses it.
 
 ## Work on it
 
