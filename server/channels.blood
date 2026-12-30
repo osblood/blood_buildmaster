@@ -32,17 +32,27 @@ pub fn slug_of(url: str) -> str {
 
 pub fn is_hero_repo(slug: str) -> bool { is_one_of(slug.split("/")[0], HERO_ORGS) }
 
-/// `repos` with each one after those it builds on. In a circle the given order stays.
+/// All of `among` that `repo` builds on, also through others.
+priv fn beneath(repo: str, among: Vec<str>, deps: Map<str, Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    let look: Vec<str> = [repo.clone()]
+    let i: u64 = 0
+    while i < look.len() {
+        for d in deps.lookup(look[i]) ?? [] { if d != repo && among.contains(d) && !out.contains(d) { out.push(d.clone()); look.push(d.clone()) } }
+        i += 1
+    }
+    out
+}
+
+/// `repos` with each one after those it builds on. Some build on each other: of such a circle the first that was given
+/// goes first, and still before all that build on the circle.
 pub fn in_order(repos: Vec<str>, deps: Map<str, Vec<str>>) -> Vec<str> {
     let left = repos.clone()
     let out: Vec<str> = []
     while !left.is_empty() {
         let pick: u64 = 0
-        for i in 0..left.len() {
-            let free = true
-            for d in deps.lookup(left[i]) ?? [] { if d != left[i] && left.contains(d) { free = false } }
-            if free { pick = i; break }
-        }
+        let least = left.len()
+        for i in 0..left.len() { let n = beneath(left[i], left, deps).len(); if n < least { pick = i; least = n } }
         out.push(left[pick].clone())
         left = [left[i].clone() for i in 0..left.len() if i != pick]
     }
@@ -155,6 +165,11 @@ test "what others build on goes first, and a circle ends" {
     assert in_order(["a/app", "a/lib", "a/base"], deps) == ["a/base", "a/lib", "a/app"].to_vec()
     let _ = deps.insert("a/base", ["a/app"])
     assert in_order(["a/app", "a/lib", "a/base"], deps).len() == 3
+    let two: Map<str, Vec<str>> = Map.new()
+    let _ = two.insert("a/app", ["a/lib", "a/base"])
+    let _ = two.insert("a/lib", ["a/base"])
+    let _ = two.insert("a/base", ["a/lib"])
+    assert in_order(["a/app", "a/lib", "a/base"], two) == ["a/lib", "a/base", "a/app"].to_vec()
 }
 
 test "only Hero dependencies on a branch are pointed at another" {

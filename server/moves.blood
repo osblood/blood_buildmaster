@@ -218,7 +218,9 @@ pub fn commit_all(job: Job, folder: str, who: Pusher, message: str) -> Option<st
 }
 
 /// The commit that `target` gets, or `.None` when it has all of `source`. Nothing is pushed.
-pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher) -> Option<str> needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
+/// `along`: what this run moves to `target` too, when this is only a look. Those are not there yet, so the locks cannot follow
+/// them: that is done, and can still fail, when it is moved.
+pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher, along: Vec<str>) -> Option<str> needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
     let folder = copy_of(job, repo)?
     let from = head_of(folder, source)
     let to = head_of(folder, target)
@@ -230,10 +232,15 @@ pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher) -> O
         if (try step(job, folder, merge)) is .Err(_) { settle(job, folder, target)? }
     }
     let _ = repin(folder, target)?
-    for d in builds_on(folder)? { if is_hero_repo(d) && head_of(copy_of(job, d)?, target).is_empty() { fail Stopped { text: "it builds on $d, which has no branch $target: promote that first" } } }
+    let early = false
+    for d in builds_on(folder)? {
+        if d != repo && along.contains(d) { early = true; continue }
+        if is_hero_repo(d) && head_of(copy_of(job, d)?, target).is_empty() { fail Stopped { text: "it builds on $d, which has no branch $target: promote that first" } }
+    }
     let heads: Map<str, str> = Map.new()
     // For Blood the commit of blood_lib goes along as it was tested.
-    if !(std.sys.Fs.exists("$folder/lib.rev") ?? false) { for m in move_locks(job, folder, repo, mut heads)? { note(job, "lock: $m") } }
+    if early { note(job, "its locks follow when it is moved: what it builds on goes along") }
+    else if !there("$folder/lib.rev") { for m in move_locks(job, folder, repo, mut heads)? { note(job, "lock: $m") } }
     let made = commit_all(job, folder, who, "promote $source to $target\n\nBy $NAME, ${job.sid}.")?
     .Some(made ?? from)
 }

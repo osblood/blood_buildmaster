@@ -13,7 +13,10 @@ w=$HOME/hero/var/$name/test_moves
 clean() {
     forge DELETE "/repos/$repo" >/dev/null || true
     for s in TOKEN NAME EMAIL; do lab secrets delete "BLOOD_BUILDMASTER_PUSH_$s" >/dev/null 2>&1 || true; done
-    for s in $("$bin" builds "$repo" | cut -d' ' -f1); do "$bin" remove "$s" >/dev/null || true; done
+    # What still runs when the test stops halfway.
+    if last promotions | grep -qE ' (queued|checking|running) '; then "$bin" promotion-cancel "$(last promotions | cut -d' ' -f1)" >/dev/null || true; fi
+    if last lock-runs | grep -qE ' (queued|running) '; then "$bin" lock-cancel "$(last lock-runs | cut -d' ' -f1)" >/dev/null || true; fi
+    for s in $("$bin" builds "$repo" | cut -d' ' -f1); do "$bin" cancel "$s" >/dev/null || true; "$bin" remove "$s" >/dev/null || true; done
     rm -rf "$w" "$HOME/hero/var/$name/copies/${login}__test_buildmaster_moves"
 }
 g() { git -C "$w" -c user.name=test -c user.email=test@localhost -c credential.helper= -c 'credential.helper=!f() { echo username=x; echo "password=$(lab secrets get FORGE_TOKEN)"; }; f' "$@"; }

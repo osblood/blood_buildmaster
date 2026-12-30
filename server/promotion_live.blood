@@ -53,7 +53,8 @@ priv fn one(mut p: Promotion, job: buildmaster.Job, who: buildmaster.Pusher)
         // First all of them, without a push: nothing moves when one of them cannot.
         p.state = .Checking
         for i in hop * many..(hop + 1) * many { step(mut p, i, job, who, false)? }
-        if p.dry_run { continue }
+        // What a second channel would get depends on the first: that is not known yet.
+        if p.dry_run { break }
         p.state = .Running
         for i in hop * many..(hop + 1) * many { if p.steps[i].state == .Checked { step(mut p, i, job, who, true)? } }
     }
@@ -71,7 +72,7 @@ priv fn step(mut p: Promotion, i: u64, job: buildmaster.Job, who: buildmaster.Pu
     try {
         buildmaster.go_on(job)?
         // Made again before the push: a dependency may have moved since the look, by this very promotion.
-        match buildmaster.promoted(job, s.repo, source, target, who)? {
+        match buildmaster.promoted(job, s.repo, source, target, who, if move_it { [] } else { p.repos.clone() })? {
             .None => p.steps[i].state = .AlreadyThere,
             .Some(commit) => {
                 p.steps[i].commit = commit.clone()

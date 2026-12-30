@@ -28,7 +28,7 @@ PromotionReq = {
   tag?:    str       # and all repositories with this tag
   from:    Channel = "development"
   to:      Channel = "integration"   # above `from`; two channels up is two steps
-  dry_run: bool      # merge and check only; builds nothing and pushes nothing
+  dry_run: bool      # merge and check only, to the first channel; builds nothing and pushes nothing
 }
 
 PromotionLogRead = {
