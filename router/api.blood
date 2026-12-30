@@ -9,6 +9,37 @@ pub enum Disk {
     Hdd,
 }
 
+/// where a local drop sits: cache=evictable, ssd/hdd=pinned by a pool
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DiskKind {
+    Cache,
+    Ssd,
+    Hdd,
+}
+
+/// Fetch a blob into the local cache
+@derive(rpcbin.Wire, std.Json)
+pub struct DropGet {
+    /// local pool or KnownPool name
+    pub pool: str = "",
+    /// 48-hex
+    pub hash: str = "",
+    /// s, >=1; ?=60 (fetch continues in background)
+    pub timeout_secs: std.Option<u32> = .None,
+}
+
+/// Byte range of a local blob
+@derive(rpcbin.Wire, std.Json)
+pub struct DropRead {
+    /// 48-hex; must be complete locally
+    pub hash: str = "",
+    /// bytes, 0-based
+    pub offset: u64 = 0,
+    /// bytes, max 16 MiB
+    pub length: u32 = 0,
+}
+
 /// Names one blob in one pool
 @derive(rpcbin.Wire, std.Json)
 pub struct DropRef {
@@ -25,6 +56,32 @@ pub struct Holder {
     pub node: str = "",
     /// when it stored it
     pub since: rpcbin.Time,
+}
+
+/// A blob in this box's local store
+@derive(rpcbin.Wire, std.Json)
+pub struct LocalDrop {
+    /// 48-hex
+    pub hash: str = "",
+    /// bytes
+    pub size: u64 = 0,
+    /// where it is kept
+    pub disk: DiskKind,
+    /// when stored
+    pub arrived: rpcbin.Time,
+    /// 1m resolution; LRU eviction for unpinned
+    pub last_access: rpcbin.Time,
+    /// "node:<pool>" | "write:<pool>"; []=evictable
+    pub pins: std.Vec<str> = [],
+}
+
+/// complete=whole blob here, partial=download in progress, absent=not here
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum LocalState {
+    Complete,
+    Partial,
+    Absent,
 }
 
 /// Pool nodes only; _set/_delete admin-gated (last admin/pool_node protected).
@@ -128,7 +185,10 @@ pub shareable service DroppoolCalls {
     fn member_delete(sid: str) -> bool fails { rpcbin.Fault }
     fn drop_locate(req: DropRef) -> PoolDrop fails { rpcbin.Fault }
     fn drop_delete(req: DropRef) fails { rpcbin.Fault }
+    fn drop_get(req: DropGet) -> LocalState fails { rpcbin.Fault }
+    fn local_drop_get(hash: str) -> LocalDrop fails { rpcbin.Fault }
+    fn drop_read(req: DropRead) -> str fails { rpcbin.Fault }
 }
 
 /// What each call is known by at a service named `hero_router`: a test holds ours against it.
-pub const IDS: [(str, str, str); 7] = [("droppool", "pool_info", "94fc9560c9aec91a"), ("droppool", "member_view_list", "a93a6038d11bfede"), ("droppool", "member_list_full", "0b6fed90a2970530"), ("droppool", "member_set", "9b5996f5263e238d"), ("droppool", "member_delete", "f44429f71384c039"), ("droppool", "drop_locate", "e77c98813986dfd0"), ("droppool", "drop_delete", "292a6bb8203f6d73")]
+pub const IDS: [(str, str, str); 10] = [("droppool", "pool_info", "94fc9560c9aec91a"), ("droppool", "member_view_list", "a93a6038d11bfede"), ("droppool", "member_list_full", "0b6fed90a2970530"), ("droppool", "member_set", "9b5996f5263e238d"), ("droppool", "member_delete", "f44429f71384c039"), ("droppool", "drop_locate", "e77c98813986dfd0"), ("droppool", "drop_delete", "292a6bb8203f6d73"), ("droppool", "drop_get", "c2df4f806ce0f61e"), ("droppool", "local_drop_get", "e47f98ee0902c256"), ("droppool", "drop_read", "15923ae6b546c43c")]

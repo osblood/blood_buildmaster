@@ -3,8 +3,8 @@ BuiltFile = {
   name:     str
   platform: str
   bytes:    u64
-  sha256:   str   # ""=in a drop pool
-  drop?:    str   # Rust: 48-hex drop id at the router of the builder
+  sha256:   str   # ""=not here, only in the drop pool
+  drop?:    str   # 48-hex drop id in the pool of the builder
   pool?:    str
 }
 

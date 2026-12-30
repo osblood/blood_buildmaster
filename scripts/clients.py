@@ -18,7 +18,7 @@ CLIENTS = {
         "op": ["op_get"],
     }),
     "router": ("hero_router/services/hero_router/oschemas", "hero_router", {
-        "droppool": ["pool_info", "member_view_list", "member_list_full", "member_set", "member_delete", "drop_locate", "drop_delete"],
+        "droppool": ["pool_info", "member_view_list", "member_list_full", "member_set", "member_delete", "drop_locate", "drop_delete", "drop_get", "local_drop_get", "drop_read"],
     }),
 }
 

@@ -154,7 +154,8 @@ priv fn serve(about: command_line.About) -> u8
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
     let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
-    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0", pool_hero: setting(home, "BLOOD_BUILDMASTER_POOL_HERO") }
+    let far_pool = setting(home, "BLOOD_BUILDMASTER_FAR_POOL")
+    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0", pool_hero: setting(home, "BLOOD_BUILDMASTER_POOL_HERO"), far_pool: if far_pool.is_empty() { "hero_builds" } else { far_pool } }
     try {
         std.sys.Fs.make_dir_all("$folder/builds")?
         provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0), Home.At(places) } {

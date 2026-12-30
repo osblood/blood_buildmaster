@@ -9,7 +9,7 @@ pub layer TrialApi.Live: TrialApi needs { buildmaster.Home, sql.Db, store.Place,
         let b = store.get<buildmaster.build.Build>(req.build_sid)?
         if b.state != .Done { fail store.refused("the build is ${store.word(b.state)}, not done") }
         let kept = false
-        for f in b.files { if f.drop is .None { kept = true } }
+        for f in b.files { if !f.sha256.is_empty() { kept = true } }
         if !kept { fail store.refused("its files are not kept here") }
         if req.script.trim().is_empty() { fail store.refused("script: what to run") }
         if (req.hero ?? buildmaster.Home.places().trial_hero).is_empty() { fail store.refused("hero: nobody chose where trials run (setting BLOOD_BUILDMASTER_TRIAL_HERO)") }
@@ -99,7 +99,7 @@ priv fn run(t: Trial, name: str) -> sal.ContainerExecResult needs { buildmaster.
             // The image may have to be fetched first.
             let r = sal.ContainerCalls.container_run(sal.ContainerRunReq { spec: spec_of(t) })?
             finished(r.op_id)?
-            for f in b.files { if f.drop is .None { bring(name, "$folder/${f.name}", f)? } }
+            for f in b.files { if !f.sha256.is_empty() { bring(name, "$folder/${f.name}", f)? } }
             exec(name, ["sh", "-c", t.script.clone()], Map.new(), (LIMIT_S * 1000).to_u64())?
         }
     } } catch { std.tasks.Timeout => fail rpcbin.Fault { status: 8, code: -32058, text: "not ready after ${LIMIT_S / 60} minutes" }, rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }

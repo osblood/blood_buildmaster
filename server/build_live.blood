@@ -130,7 +130,7 @@ pub layer BuildApi.Live: BuildApi needs { buildmaster.Home, rpcbin.Caller, sql.D
         // Only a name that the build has: it goes in a path.
         for f in b.files {
             if f.name != req.name { continue }
-            if f.drop is .Some(d) { fail store.refused("it is in the drop pool ${f.pool ?? ""} of ${b.builder}, as $d") }
+            if f.sha256.is_empty() && f.drop is .Some(d) { fail store.refused("it is in the drop pool ${f.pool ?? ""} of ${b.builder}, as $d") }
             let (bytes, size) = part_of("${buildmaster.Home.places().files_of(req.build_sid)}/${f.name}", req.offset, FILE_PART)?
             return FilePart { base64: std.enc.base64_str(bytes, .Standard), next: req.offset + bytes.len(), done: req.offset + bytes.len() >= size }
         }
@@ -140,7 +140,7 @@ pub layer BuildApi.Live: BuildApi needs { buildmaster.Home, rpcbin.Caller, sql.D
     fn queue_state() -> QueueState fails { rpcbin.Fault } {
         let q = QueueState {}
         for b in store.having<Build>([store.word_cell("state", "running")])? { if b.builder == "local" { q.local_running += 1 } else { q.builder_running += 1 } }
-        for b in store.having<Build>([store.word_cell("state", "queued")])? { if b.kind == .Rust { q.builder_waiting += 1 } else { q.local_waiting += 1 } }
+        for b in store.having<Build>([store.word_cell("state", "queued")])? { if buildmaster.for_builders(b) { q.builder_waiting += 1 } else { q.local_waiting += 1 } }
         q
     }
 }

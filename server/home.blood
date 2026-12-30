@@ -15,6 +15,8 @@ pub struct Places {
     pub is_root: bool,
     /// The router that has the drop pool: its key, or "" for our own.
     pub pool_hero: str = "",
+    /// What our own router calls the pool that builders on other machines leave their files in.
+    pub far_pool: str = "hero_builds",
 }
 
 pub fn Places.folder_of(p: Places, build_sid: str) -> str { "${p.data}/builds/$build_sid" }

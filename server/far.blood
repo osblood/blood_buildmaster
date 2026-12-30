@@ -1,4 +1,5 @@
-/// Rust builds: one of the builders makes them. We hand them over, bring their log here, and note what came of them.
+/// Programs, in Blood and in Rust: one of the builders makes them. We hand them over, bring their log and their files
+/// here, and note what came of them. A builder sees by itself what a repository is.
 namespace buildmaster
 
 /// Names of the service of a builder: today's, and the one from before its rename.
@@ -59,6 +60,7 @@ pub fn platform_of(name: str) -> Option<builder.Platform> {
 pub fn order_of(b: buildmaster.build.Build) -> builder.BuildRepoReq {
     let platforms: Vec<builder.Platform> = []
     for n in b.platforms { if platform_of(n) is .Some(p) { platforms.push(p) } }
+    if b.kind == .Blood { platforms.push(.LinuxX8664) }
     builder.BuildRepoReq {
         git_url: "https://forge.ourworld.tf/${b.repo}.git",
         git_ref: if b.commit.is_empty() { b.git_ref.clone() } else { b.commit.clone() },
@@ -75,6 +77,8 @@ pub fn is_commit(s: str) -> bool { s.len() == 40 && std.enc.is_lower_hex(s) }
 /// Whether this builder can take it now. `Err` says why not.
 pub fn fits(b: buildmaster.build.Build, s: builder.SystemStatus) -> Result<u32, str> {
     for p in b.platforms { if !s.platforms.contains(p) { return .Err("does not build $p") } }
+    // Blood is built in a container there, of Linux on x86_64.
+    if b.kind == .Blood && (!s.platforms.contains("linux-x86_64") || s.can_containers != .Some(true)) { return .Err("does not build Blood") }
     if s.update_pending is .Some(_) { return .Err("waits for its own update") }
     if s.above_high_watermark { return .Err("has no room on its disk") }
     let free = s.free_slots ?? (if s.cap > s.running + s.queued { s.cap - s.running - s.queued } else { 0 })
@@ -124,12 +128,70 @@ priv fn place(b: buildmaster.build.Build) needs { Home, sql.Db, store.Place, std
     }
 }
 
-priv fn files_of(r: builder.BuildResult) -> Vec<buildmaster.build.BuiltFile> {
+priv fn files_of(r: builder.BuildResult, pool: str) -> Vec<buildmaster.build.BuiltFile> {
     [buildmaster.build.BuiltFile {
         name: a.name.clone(), platform: a.platform.clone(), bytes: a.size_bytes, sha256: "",
         drop: if a.packed is .Some(_) { a.packed.clone() } else { a.drop.clone() },
-        pool: .Some("hero_builds"),
+        pool: .Some(pool.clone()),
     } for a in r.artifacts]
+}
+
+/// One `drop_read`.
+priv const PIECE: u64 = 4_194_304
+
+/// Writes a file of the pool to `to`, when our router has all of it.
+priv fn from_pool(pool: str, drop: str, to: str) needs { Home, std.sys.Net, std.sys.Fs } fails { rpcbin.Fault, std.sys.IoError } {
+    let at = open_at(LOCAL, "hero_router")?
+    defer { close_at(at) }
+    provide { router.DroppoolCalls.Remote(at) } {
+        let state = router.DroppoolCalls.drop_get(router.DropGet { pool: pool.clone(), hash: drop.clone(), timeout_secs: .Some(30) })?
+        if state != .Complete { fail rpcbin.Fault { status: 8, code: -32058, text: "$drop is still on its way" } }
+        let size = router.DroppoolCalls.local_drop_get(drop)?.size
+        std.sys.Fs.write_atomic(to, [])?
+        let fd = std.sys.Fs.open(to, .Append)?
+        defer { std.sys.Fs.close(move fd) ?? () }
+        let done: u64 = 0
+        while done < size {
+            let text = router.DroppoolCalls.drop_read(router.DropRead { hash: drop.clone(), offset: done, length: std.num.min(PIECE, size - done).to_u32() })?
+            let piece = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? []
+            if piece.is_empty() { fail rpcbin.Fault { status: 1, code: -32603, text: "$drop ends at $done of $size" } }
+            std.sys.Fs.write_all(fd, piece)?
+            done += piece.len()
+        }
+    }
+}
+
+/// The name of a program without its platform.
+priv fn plain_name(f: buildmaster.build.BuiltFile) -> str { let end = "-${f.platform}"; if f.name.ends_with(end) { f.name[0..f.name.len() - end.len()].clone() } else { f.name.clone() } }
+
+/// Brings the files of a build here, so that they can be read and tried like those of a book.
+priv fn brought(b: buildmaster.build.Build, files: Vec<buildmaster.build.BuiltFile>) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Net, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let folder = Home.places().files_of(b.sid ?? "")
+    try { with_timeout(std.time.millis(15 * PATIENCE_MS)) {
+        let out: Vec<buildmaster.build.BuiltFile> = []
+        std.sys.Fs.make_dir_all(folder)?
+        for f in files {
+            let x = f.clone()
+            // Its name goes in a path.
+            if !is_path(f.name) || f.name.contains("/") { fail rpcbin.Fault { status: 1, code: -32603, text: "`${f.name}` is no name for a file" } }
+            if b.kind == .Blood { x.name = plain_name(f) }
+            let .Some(drop) = f.drop.clone() else { fail rpcbin.Fault { status: 1, code: -32603, text: "${f.name} is not in the pool" } }
+            let to = "$folder/${x.name}"
+            from_pool(f.pool ?? "", drop, "$to.part")?
+            // A program is packed there; a bundle is not.
+            let ended = said("/", ["sh", "-c", "case $$(head -c4 \"$$1\" | od -An -tx1 | tr -d ' ') in 28b52ffd) zstd -dqf --rm -o \"$$2\" -- \"$$1\" ;; *) mv -f -- \"$$1\" \"$$2\" ;; esac && chmod 755 \"$$2\" && echo ok", "sh", "$to.part", to.clone()])
+            let sum = said(folder, ["sha256sum", "--", x.name.clone()])
+            if ended != "ok" || sum.len() < 64 { fail rpcbin.Fault { status: 1, code: -32603, text: "${f.name} cannot be unpacked" } }
+            x.sha256 = sum[0..64].clone()
+            x.bytes = std.sys.Fs.stat(to)?.len
+            out.push(x)
+        }
+        out
+    } } catch {
+        std.tasks.Timeout => fail late("the drop pool", LOCAL),
+        std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" },
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+    }
 }
 
 /// The last words of a failed build, when its builder has them.
@@ -157,7 +219,7 @@ priv fn lost(b: buildmaster.build.Build, why: str) needs { sql.Db, store.Place, 
 }
 
 /// Brings one running build up to date. `silent`: since when its builder does not answer.
-priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { rpcbin.Fault } {
+priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
     let sid = b.sid ?? ""
     let p = Home.places()
     let x = b.clone()
@@ -179,32 +241,49 @@ priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Hom
             return
         },
     }
-    let _ = silent.remove(sid)
     try {
         std.sys.Fs.make_dir_all(p.folder_of(sid))?
         if !chunk.text.is_empty() { append(p.log_of(sid), chunk.text)?; std.sys.Fs.write_atomic(mark, std.bytes.of_str("${chunk.next}"))? }
     } catch { std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" } }
-    if !r.done || !chunk.done { return }
+    if !r.done || !chunk.done { let _ = silent.remove(sid); return }
+    // Its files are with it before it is done. The pool may still copy them.
+    let files = files_of(r, if found[0].hero == LOCAL { "hero_builds" } else { p.far_pool })
+    if r.job.status == .Succeeded && b.level == .Build {
+        match (try brought(b, files)) {
+            .Ok(here) => files = here,
+            .Err(f) => {
+                let since = silent.lookup(sid) ?? now().secs
+                silent.insert(sid.clone(), since)
+                if now().secs - since < GONE_AFTER_S { return }
+                lost(x, "it is built, but its files do not come: ${f.text}")?
+                return
+            },
+        }
+    }
+    let _ = silent.remove(sid)
     x.ended_at = .Some(now())
     match r.job.status {
-        .Succeeded => { x.state = .Done; x.files = files_of(r) },
+        .Succeeded => { x.state = .Done; x.files = files.clone() },
         .Cancelled => { x.state = .Failed; x.error = .Some("${b.builder} says that somebody cancelled it there") },
         _ => { x.state = .Failed; x.error = .Some(why_of(r)) },
     }
     if moved(x)? { tidy(x)? }
 }
 
-/// One look at every Rust build.
-priv fn round(mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+/// Whether the builders make it.
+pub fn for_builders(b: buildmaster.build.Build) -> bool { b.kind == .Rust || b.kind == .Blood }
+
+/// One look at every build that is for the builders.
+priv fn round(mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
     for b in store.having<buildmaster.build.Build>([store.word_cell("state", "running")])? { if b.builder != "local" { visit(b, mut silent)? } }
-    for b in store.having<buildmaster.build.Build>([store.word_cell("state", "queued")])? { if b.kind == .Rust { place(b)? } }
+    for b in store.having<buildmaster.build.Build>([store.word_cell("state", "queued")])? { if for_builders(b) { place(b)? } }
 }
 
-/// The worker for Rust, until it is told to stop.
-pub fn follow() needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+/// The worker for them, until it is told to stop.
+pub fn follow() needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let silent: Map<str, i64> = Map.new()
     while (try std.tasks.sleep(std.time.millis(1500))) is .Ok(_) {
-        try { round(mut silent)? } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a Rust build: $text") }
+        try { round(mut silent)? } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("a build on a builder: $text") }
     }
 }
 
@@ -218,6 +297,13 @@ test "a builder gets a build that it can make, when it has room" {
     assert fits(b, s) == .Ok(2)
     s.platforms = ["macos-arm64"]
     assert fits(b, s) is .Err(_)
+    let c = b.clone()
+    c.kind = .Blood
+    c.platforms = []
+    s.platforms = ["linux-x86_64"]
+    assert fits(c, s) is .Err(_)
+    s.can_containers = .Some(true)
+    assert fits(c, s) == .Ok(2) && order_of(c).cargo.platforms.len() == 1
 }
 
 test "a builder gets the commit, and the branch it is of" {
@@ -243,4 +329,11 @@ test "sal: each call has the id that hero_system_sal knows it by" {
 priv fn id_of(all: Vec<rpcbin.Method>, full: str) -> str {
     for m in all { if m.full == full { return std.enc.hex_str(m.id) } }
     ""
+}
+
+test "a program is known by its name, without its platform" {
+    let f = buildmaster.build.BuiltFile { name: "hpub-linux-x86_64", platform: "linux-x86_64", bytes: 0, sha256: "" }
+    assert plain_name(f) == "hpub"
+    f.name = "x-web-dist.tar.gz"
+    assert plain_name(f) == "x-web-dist.tar.gz"
 }
