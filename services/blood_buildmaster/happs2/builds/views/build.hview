@@ -1,0 +1,112 @@
+# One build: how it goes, its log, and the files it left.
+view build "Build"
+
+use blood_buildmaster.build
+
+state sid: string = "" route
+state log: string = ""
+state at: int = 0
+state log_done: bool = false
+state whole: bool = false
+state log_error: string = ""
+
+query one = blood_buildmaster.build.build_get(sid=sid)
+    when sid != ""
+    refresh every 3s
+
+let there = one.?value.hasValue()
+let repo = one.?value.?repo.orValue("owner/name")
+let git_ref = one.?value.?git_ref.orValue("")
+let commit = one.?value.?commit.orValue("")
+let mark = one.?value.hasValue() ? string(one.?value.?state.orValue("queued")) : ""
+let live = mark == "queued" or mark == "running"
+let lines = log.split("\n")
+let few = live ? 30 : 80
+
+fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "running" ? "Running" : (s == "queued" ? "Waiting" : "Stopped")))
+fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ")
+fn size_of(n: int) -> string = n < 1048576 ? string(n / 1024) + " KB" : string(n / 1048576) + " MB"
+
+action read_log = call blood_buildmaster.build.build_log_read(req={build_sid=sid, offset=at})
+    on ok
+        set log = log + result.text
+        set at = result.next
+        set log_done = result.done
+        set log_error = ""
+    on err: set log_error = err.message
+
+action again = call blood_buildmaster.build.build_start(req={repo=repo, git_ref=git_ref, kind=one.?value.?kind.orValue("auto"), level=one.?value.?level.orValue("build"), path=one.?value.?path.orValue(""), platforms=one.?value.?platforms.orValue([]), force=true})
+    on ok: go build(sid=string(result.?sid.orValue("0000")))
+    on err: toast danger ("The build did not start: " + err.message)
+
+action stop = call blood_buildmaster.build.build_cancel(build_sid=sid)
+    confirm {title="Stop this build?", effect="What it made so far is lost.", verb="Stop it"}
+    on ok: reload one
+    on err: toast danger ("Could not stop it: " + err.message)
+
+action remove = call blood_buildmaster.build.build_remove(build_sid=sid)
+    confirm {title="Remove this build?", effect="Its log and its files go away.", verb="Remove"}
+    on ok
+        toast success "The build is gone"
+        go main
+    on err: toast danger ("Could not remove it: " + err.message)
+
+every 1s
+    if sid != "" and not log_done and not read_log.running
+        read_log()
+
+Column gap=4 padding=5
+    PageHead (there ? repo : "Build") sub=(there ? git_ref + " " + (commit == git_ref ? "" : commit) : sid)
+        Button "All builds" icon="arrow-left"
+            on click: go main
+        if live
+            Button "Stop" tone=danger disabled=stop.running
+                on click: stop()
+        if there and not live
+            Button "Remove" disabled=remove.running
+                on click: remove()
+            Button "Build again" tone=primary disabled=again.running
+                on click: again()
+    LoadError of=one title="Could not read the build" method="blood_buildmaster.build.build_get" retry=true
+        on retry: reload one
+    match one
+        loading
+            Text "Reading the build…" tone=mut
+        err e
+            Text ""
+        ok x
+            Column gap=4
+                Row gap=3 align=center
+                    Pill word_of(mark) tone=(mark == "done" ? "success" : (mark == "failed" ? "danger" : (mark == "running" ? "warning" : "neutral")))
+                    Text ((x.level == "test" ? "Tests of a " : "") + string(x.kind) + (x.builder == "" ? "" : (x.builder == "local" ? ", on this Hero" : ", on " + x.builder))) tone=mut
+                    Text when_of(x.?started_at.orValue(0)) tone=mut size=12
+                if x.?waits_for.orValue("") != "" and mark == "queued"
+                    Alert x.?waits_for.orValue("") title="It waits" tone=info
+                if x.?error.orValue("") != ""
+                    Card title="What went wrong"
+                        Scroll axis="both" max_height="200px"
+                            Code x.?error.orValue("")
+                if size(x.files) > 0
+                    Card title="Files"
+                        Table x.files as f key=(f.platform + f.name) search=false
+                            Col "Name" by=f.name
+                                Text f.name weight=medium
+                            Col "For" by=f.platform
+                                Text f.platform
+                            Col "Size" by=f.bytes align=right
+                                Text size_of(f.bytes)
+                            Col "" width="130px" sort=false
+                                CopyButton ("blood_buildmaster fetch " + sid + " " + f.name + " ./" + f.name) label="Copy command" what="the command that saves it" size=sm
+    Card title="Log"
+        slot actions
+            if size(lines) > few
+                Button (whole ? "Only the end" : "Whole log") size=sm
+                    on click: set whole = not whole
+            CopyButton log label="Copy" what="the log" size=sm disabled=(log == "")
+        if log_error != ""
+            Alert log_error title="Could not read the log" tone=warning
+        if log == ""
+            Text (live ? "The log begins when a builder has it." : "No log") tone=mut
+        else
+            Scroll axis="both" max_height="560px"
+                Code (whole or size(lines) <= few ? log : lines.slice(size(lines) - few, size(lines)).join("\n"))

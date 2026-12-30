@@ -1,0 +1,27 @@
+O:
+format = "hero.happ/1"
+name   = "builds"
+id     = "hero.blood_builds"
+title  = "Builds"
+line   = "Have a Blood or Rust program built, follow its log, and see which builders are free."
+stage  = "test"
+entry  = "views/main.hview"
+icon   = "wrench"
+group  = "Platform"
+core   = false
+tick   = true
+
+[needs]
+services   = ["blood_buildmaster"]
+rpc        = ["blood_buildmaster.build.*", "blood_buildmaster.builders.*", "blood_buildmaster.tags.tag_list", "blood_buildmaster.tags.tag_build", "blood_buildmaster.stats.stats_summary"]
+streams    = []
+flows      = []
+store_mb   = 1
+mutating   = true
+books      = false
+rents      = false
+privileged = false
+
+[limits]
+memory_mb      = 64
+fuel_per_event = 2000000000

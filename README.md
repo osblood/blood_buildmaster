@@ -25,6 +25,16 @@ blood_buildmaster try <sid> '/build/hpub --info'
 
 `blood_buildmaster --help` has all of it. Without `--kind` it looks at the repository: `workspace.blood` is Blood, `Cargo.toml` is Rust, and `--path` makes it a book.
 
+## The app Builds
+
+In the Navigator, out of this program: ask for a build of one repository or of a group, follow its log, stop it, build again, and see the builders and how the builds of a week went. It is in `services/blood_buildmaster/happs/builds` (Hero Navigator) and, the same, in `happs2/builds` (`hnav`).
+
+```bash
+hnav --app blood_buildmaster/builds
+```
+
+Asking for a build needs an admin there. Files are saved with the command that the app copies; promotions and lock moves are only on the command line, for they push.
+
 ## How it works
 
 - **Programs are made by the builders, in Blood and in Rust alike.** The master asks the builder with the most room with the same call; the builder looks at the repository and knows what it is. It builds Blood in a new container, from an image with Blood, a C compiler and the libraries for windows: a user without rights, 8 cores, 12 GB, no token, and of that machine only the checkouts and the log. Beside the repository lie `blood_lib`, `blood_oschema` and, for a window, `poraui`, and it builds with the libraries named in `lib.rev`. A builder can do this since `hero_builder` of 2026-12-30; the account `hero.builder` reads the repositories.
