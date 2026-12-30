@@ -46,6 +46,8 @@ printf %s local | lab secrets set BLOOD_BUILDMASTER_TRIAL_HERO
 blood_buildmaster --start && blood_buildmaster builder-add ledger local
 ```
 
+The image can hold two versions of Blood, for the time that the repositories move from one to the next: `BLOOD_NEXT=0.0.28 BLOOD_NEXT_INSTALLER=<sha256 of tools/install/install.sh of that tag> make image`. `blood` takes the one that `workspace.blood` of a repository names. The window parts of the second are in `~/.local/blood-ui-<version>`. It also has OpenSSL (`libssl-dev`); a program linked to it needs `libcrypto.so.3` where it runs. Without Docker, `make image` uses podman; its name then begins with `localhost/`, which has to go before the image is saved for the pool.
+
 After a new version of Blood, of Rust or of the UI libraries in `blood_lib`: `make image` again, set the new name, and give the builders the new one: put `docker save` of it in the pool `hero_builds`, and set `HERO_BUILDER_BLOOD_IMAGE` on them to `<name>@<drop id>` (or change `IMAGE` in `blood.rs` of hero_rust_builder).
 
 A builder must have `rpc_bin.sock` (`hero_rust_builder` `1f4a7bf` has it, `97b3dd1` of 2026-12-24 does not), and its router must let ours in. One without it gives `no answer in 10 s`.
