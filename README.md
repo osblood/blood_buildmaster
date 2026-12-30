@@ -20,7 +20,7 @@ blood_buildmaster builder-add root <router key>           # a machine that build
 blood_buildmaster builder-add here local                  # the builder of this same Hero
 blood_buildmaster build lhumina_code/hero_proxy --kind rust --wait
 blood_buildmaster show <sid>                              # the files it left
-blood_buildmaster try <sid> '/build/blood_publisher --info'
+blood_buildmaster try <sid> '/build/hpub --info'
 ```
 
 `blood_buildmaster --help` has all of it. Without `--kind` it looks at the repository: `workspace.blood` is Blood, `Cargo.toml` is Rust, and `--path` makes it a book.
