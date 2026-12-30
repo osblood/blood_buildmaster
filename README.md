@@ -89,3 +89,7 @@ The Rust build master (`hero_build_master`) also passes on the whole API of the 
 ## Work on it
 
 `make check` before a push, `make test-integration` against the service that runs here, and `integration_test/moves.sh` for promotions and locks: that one makes a private repository `test_buildmaster_moves` in your Forge account and deletes it again. The clients of the builder and of the SAL are made from their schemas by `make clients`; a unit test compares every method id.
+
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE). Copyright 2026 Incubaid NV, Belgium. What comes from others is in [NOTICE](NOTICE).
