@@ -51,7 +51,8 @@ pub fn whole(bytes: Vec<u8>) -> u64 {
     n
 }
 
-/// A new row, or the build that is there already.
+/// A new row, or the build that is there already. A finished one of a Blood repository is never the answer: the same commit
+/// is built with the newest blood_lib, which may have moved since.
 pub fn begin(req: BuildReq, asked_by: str) -> Build needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
     let b = build_of(req, asked_by)?
     if !req.force {
@@ -59,7 +60,7 @@ pub fn begin(req: BuildReq, asked_by: str) -> Build needs { sql.Db, store.Place,
         newest_first(mut known)
         for x in known {
             if !same(x, b) { continue }
-            if x.state == .Queued || x.state == .Running || (x.state == .Done && buildmaster.is_commit(b.git_ref)) { return x.clone() }
+            if x.state == .Queued || x.state == .Running || (x.state == .Done && x.kind != .Blood && buildmaster.is_commit(b.git_ref)) { return x.clone() }
         }
     }
     store.put<Build>(b)?

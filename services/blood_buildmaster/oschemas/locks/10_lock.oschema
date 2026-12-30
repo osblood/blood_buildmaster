@@ -14,7 +14,7 @@ LockRow = {
 }
 
 # LockRun [rootobject]
-# Written by the service only. Cargo.lock: the Hero dependencies. lib.rev: blood_lib.
+# Written by the service only. Cargo.lock: the Hero dependencies. Blood has none: a build takes the newest blood_lib.
 LockRun = {
   branch:      str
   dry_run:     bool

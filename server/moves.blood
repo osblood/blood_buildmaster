@@ -93,7 +93,7 @@ priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Stopped } { std
 pub fn builds_on(folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
     let out: Vec<str> = []
     for m in tracked(folder, "Cargo.toml") { let (_, slugs) = repinned(text_of("$folder/$m")?, ""); for s in slugs { if !out.contains(s) { out.push(s.clone()) } } }
-    if std.sys.Fs.exists("$folder/lib.rev") ?? false { out.push(LIB.clone()) }
+    if there("$folder/lib.mk") { out.push(LIB.clone()) }
     out
 }
 
@@ -132,11 +132,6 @@ priv fn settle(job: Job, folder: str, target: str) needs { Home, std.sys.Process
 /// `heads`: what is known already of `owner/name branch`; a head that this run pushed is in it.
 pub fn move_locks(job: Job, folder: str, repo: str, mut heads: Map<str, str>) -> Vec<str> needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
     let moved: Vec<str> = []
-    let old_lib = (std.sys.Fs.read_text("$folder/lib.rev") ?? "").trim().clone()
-    if is_commit(old_lib) && repo != LIB {
-        let new = newest(job, LIB, "development", mut heads)?
-        if new != old_lib { write("$folder/lib.rev", "$new\n")?; moved.push("$LIB ${old_lib[0..7]} -> ${new[0..7]}") }
-    }
     // Cargo gets a copy: what it writes there is only taken over when it is a lock.
     let copy = "${job.work}/${name_of(repo)}"
     let ready = false
@@ -238,9 +233,9 @@ pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher, alon
         if is_hero_repo(d) && head_of(copy_of(job, d)?, target).is_empty() { fail Stopped { text: "it builds on $d, which has no branch $target: promote that first" } }
     }
     let heads: Map<str, str> = Map.new()
-    // For Blood the commit of blood_lib goes along as it was tested.
+    // Blood has nothing to move: a build takes the newest blood_lib.
     if early { note(job, "its locks follow when it is moved: what it builds on goes along") }
-    else if !there("$folder/lib.rev") { for m in move_locks(job, folder, repo, mut heads)? { note(job, "lock: $m") } }
+    else { for m in move_locks(job, folder, repo, mut heads)? { note(job, "lock: $m") } }
     let made = commit_all(job, folder, who, "promote $source to $target\n\nBy $NAME, ${job.sid}.")?
     .Some(made ?? from)
 }

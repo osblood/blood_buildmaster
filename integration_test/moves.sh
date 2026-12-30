@@ -30,11 +30,9 @@ code() { local c=0; "$@" >/dev/null 2>&1 || c=$?; echo $c; }
 [ "$(forge GET "/repos/$repo" | jq -r '.full_name // empty')" = "" ] || fail "$repo is there already: look at it, and delete it by hand"
 trap clean EXIT
 forge POST /user/repos -d '{"name":"test_buildmaster_moves","private":true,"default_branch":"development"}' | jq -e .id >/dev/null || fail "no repository"
-# A real small program, with libraries that are one commit behind.
+# A real small program.
 rm -rf "$w"; mkdir -p "$w"
 git -C "$HOME/hero/code/blood_publisher" archive development | tar -x -C "$w"
-old=$(git -C "$HOME/hero/code/blood_lib" rev-parse 'origin/development~1'); new=$(git -C "$HOME/hero/code/blood_lib" rev-parse origin/development)
-echo "$old" > "$w/lib.rev"
 g init -q -b development; g remote add origin "https://forge.ourworld.tf/$repo.git"; g add -A; g commit -qm one; g push -q origin development
 lab secrets get FORGE_TOKEN | tr -d '\n' | lab secrets set BLOOD_BUILDMASTER_PUSH_TOKEN >/dev/null
 printf %s "$login" | lab secrets set BLOOD_BUILDMASTER_PUSH_NAME >/dev/null
@@ -46,13 +44,11 @@ echo "- a look pushes nothing"
 "$bin" promote development integration "$repo" --dry-run >/dev/null
 [ "$(wait_for promotions)" = done ] && [ -z "$(head_of integration)" ] || fail "$(last promotions)"
 
-echo "- locks: built, tested and pushed"
+echo "- locks: a Blood repository has nothing to move"
 "$bin" locks "$repo" >/dev/null
 [ "$(wait_for lock-runs)" = done ] || fail "$(last lock-runs)"
 g fetch -q; two=$(head_of development)
-[ "$two" != "$one" ] && [ "$(g show "$two:lib.rev")" = "$new" ] && [ "$(g rev-parse "$two^")" = "$one" ] || fail "development did not get the new lib.rev on top"
-g cat-file commit "$two" | grep -q 'BEGIN SSH SIGNATURE' || fail "the commit is not signed"
-"$bin" locks "$repo" >/dev/null; [ "$(wait_for lock-runs)" = done ] && [ "$(head_of development)" = "$two" ] || fail "a second run made another commit"
+[ "$two" = "$one" ] || fail "a lock run made a commit in a Blood repository"
 
 echo "- a promotion makes integration"
 "$bin" promote development integration "$repo" >/dev/null
