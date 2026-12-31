@@ -93,7 +93,7 @@ priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> 
 }
 
 priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
-    needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
@@ -113,7 +113,7 @@ priv fn stop_all(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Pl
 
 /// The server, with its workers: this machine, the builders, the trials, and the one that brings the rows to the disk.
 priv fn run(server: rpcbin.Server) -> u8
-    needs { Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
+    needs { std.os.Libc, Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, rpcbin.Fault }
 {
     recover()?
@@ -149,7 +149,7 @@ priv fn run(server: rpcbin.Server) -> u8
 
 /// `--server`: opens the rows and serves until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+    needs { std.os.Libc, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
     let home = std.sys.Env.var("HOME") ?? ""
     let folder = "${std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"}/$NAME"
@@ -178,7 +178,7 @@ priv fn serve(about: command_line.About) -> u8
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.os.Libc, std.sys.Host, std.tasks.PoolTasks } {
         let args = std.os.args()
         // All of services/NAME is in this program: see gen/carried.blood.
         let about = about(provide { Inside } { carried() })
