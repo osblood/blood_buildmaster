@@ -1,5 +1,5 @@
 title    = "Blood Buildmaster Manual"
-subtitle = "Building Blood programs, Rust binaries, and Hero manuals across your builder fleet"
+subtitle = "Building Blood apps, Rust binaries, and Hero manuals across your builder fleet"
 author   = "Hero Engineering"
 date     = "2026"
 template = "clean-eu"
