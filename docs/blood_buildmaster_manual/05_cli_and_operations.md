@@ -25,7 +25,7 @@ Every capability of Blood Buildmaster is accessible through the `hbuildmaster` c
 | Command | Description |
 |---|---|
 | `hbuildmaster builders` | Probe all enabled builders and report live slots, RAM, disk, and version |
-| `hbuildmaster builder-add NAME KEY` | Register a builder (`KEY` = 64-hex router key or `local`) |
+| `hbuildmaster builder-add NAME KEY [SERVICE]` | Register a builder (`KEY` = 64-hex router key or `local`; `SERVICE` = `blood_builder` or `hero_builder`) |
 | `hbuildmaster builder-remove NAME` | Remove a builder from the scheduling list |
 | `hbuildmaster tags` | List all repository tags and their member repositories |
 | `hbuildmaster tag REPO TAG,TAG` | Set comma-separated tags for `REPO` (use `-` to remove all tags) |
@@ -128,9 +128,10 @@ Register the printed `ssh-ed25519 ...` public key under **SSH / GPG Keys** on th
 <!-- mdbooklet:avoid-break-start -->
 | Symptom | Cause | Resolution |
 |---|---|---|
-| Builder shows `No answer` or `did not answer in time` | Builder lacks `rpc_bin.sock`, is stopped, or its `hero_router` does not grant access | Update `hero_builder` (must have `rpc_bin.sock`), verify it is running, and grant your Buildmaster Hero access on the builder's `hero_router` |
+| Builder shows `No answer` or `did not answer in time` | Builder lacks `rpc_bin.sock`, is stopped, or its `hero_router` does not grant access | Look whether it runs (`hbuilder --status`), and that the list names the right service, and grant your Buildmaster Hero access on the builder's `hero_router` |
 | Promotion or lock update refuses live push | Push secrets missing or target branch rejects direct pushes | Run `hbuildmaster push-setup`, set all three `BLOOD_BUILDMASTER_PUSH_*` secrets, register the SSH signing key, and verify branch push rules |
 | Build fails immediately with `as root a build runs only in a container` | Running as `root` without `BLOOD_BUILDMASTER_BUILD_IMAGE` | Build the container image with `make image` and set `BLOOD_BUILDMASTER_BUILD_IMAGE` via `lab secrets set` |
 | `try` fails with `nobody chose where trials run` | `BLOOD_BUILDMASTER_TRIAL_HERO` is unset and no `--hero` was provided | Set `BLOOD_BUILDMASTER_TRIAL_HERO` to `local` or a Hero's 64-hex router key |
+| A private repository fails with `could not read Username` | The builder has no token of the Forge | On the Hero of the builder: `lab secrets set FORGE_TOKEN_BUILD`, then `hbuilder --restart` |
 | Build stays `Waiting` indefinitely | No enabled builder matches the requested platform/container requirement or all builders are busy/low on disk | Check `hbuildmaster builders` (or the **Builders** tab) and inspect the `It waits` banner in the build detail view |
 <!-- mdbooklet:avoid-break-end -->

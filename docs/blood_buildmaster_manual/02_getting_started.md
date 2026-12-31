@@ -8,7 +8,8 @@ Before following this walkthrough, confirm that:
 
 1. `hero_router` is running on your workstation or target Hero.
 2. `blood_buildmaster` is running on the local Hero (`hbuildmaster --status` exits with `0`) or on a peer Hero reachable through `hero_router`.
-3. Your Hero identity has **admin** access on that `blood_buildmaster` if you plan to start builds, promotions, or lock updates (read-only browsing works for any authorized caller).
+3. It has at least one builder: `hbuildmaster builders` shows one that is free. None yet? See [One Master and One Builder](./03_feature_guides/02_builder_fleet_and_pool.md#one-master-and-one-builder).
+4. Your Hero identity has **admin** access on that `blood_buildmaster` if you plan to start builds, promotions, or lock updates (read-only browsing works for any authorized caller).
 
 ## Step 1: Open the Builds App in `hnav`
 
@@ -76,7 +77,7 @@ hbuildmaster fetch 0101 book.pdf ./book.pdf
 
 Return to the main screen via **All builds** and explore the remaining tabs:
 
-1. **Builders**: Confirm that your registered `hero_builder` machines show **Answers** with free slots, memory, and disk space before launching large group builds.
+1. **Builders**: Confirm that your builders show **Answers** with free slots, memory, and disk space before launching large group builds.
 2. **Lock files**: Click **Update lock files** and leave **Only look, change nothing** checked to audit whether any Rust repositories have outdated Hero dependencies—without pushing any commits.
 3. **Promotions**: Click **New promotion** with **Only look, change nothing** enabled to verify that `development` merges cleanly into `integration` before running a live gated promotion.
 4. **Numbers**: Switch between **A day**, **A week**, and **A month** to review total builds, failure counts, median run time, queue wait time, and per-repository build duration.

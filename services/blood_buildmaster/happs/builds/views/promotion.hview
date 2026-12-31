@@ -20,7 +20,7 @@ let look = one.?value.?dry_run.orValue(false)
 
 fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "cancelled" ? "Stopped" : (s == "queued" ? "Waiting" : (s == "checking" ? "Checking" : "Running"))))
 fn step_of(s: string) -> string = s == "moved" ? "Moved" : (s == "already_there" ? "Was there already" : (s == "checked" ? "Can be moved" : (s == "moving" ? "Building and testing" : (s == "failed" ? "Failed" : (s == "skipped" ? "Passed over" : "Waiting")))))
-fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ")
+fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ") + " UTC"
 
 action read_log = call blood_buildmaster.promotion.promotion_log_read(req={promotion_sid=sid, offset=at})
     on ok

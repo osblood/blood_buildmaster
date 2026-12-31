@@ -24,7 +24,7 @@ let lines = log.split("\n")
 let few = live ? 30 : 80
 
 fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "running" ? "Running" : (s == "queued" ? "Waiting" : "Stopped")))
-fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ")
+fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ") + " UTC"
 fn size_of(n: int) -> string = n < 1048576 ? string(n / 1024) + " KB" : string(n / 1048576) + " MB"
 
 action read_log = call blood_buildmaster.build.build_log_read(req={build_sid=sid, offset=at})
@@ -96,7 +96,7 @@ Column gap=4 padding=5
                             Col "Size" by=f.bytes align=right
                                 Text size_of(f.bytes)
                             Col "" width="130px" sort=false
-                                CopyButton ("blood_buildmaster fetch " + sid + " " + f.name + " ./" + f.name) label="Copy command" what="the command that saves it" size=sm
+                                CopyButton ("hbuildmaster fetch " + sid + " " + f.name + " ./" + f.name) label="Copy command" what="the command that saves it" size=sm
     Card title="Log"
         slot actions
             if size(lines) > few

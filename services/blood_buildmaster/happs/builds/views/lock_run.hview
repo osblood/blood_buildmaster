@@ -16,7 +16,7 @@ let look = one.?value.?dry_run.orValue(false)
 
 fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "cancelled" ? "Stopped" : (s == "queued" ? "Waiting" : "Running")))
 fn row_of(s: string) -> string = s == "updated" ? "Updated" : (s == "current" ? "Up to date" : (s == "behind" ? "Behind" : (s == "failed" ? "Failed" : (s == "skipped" ? "Passed over" : "Waiting"))))
-fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ")
+fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ") + " UTC"
 
 action stop = call blood_buildmaster.locks.lock_cancel(run_sid=sid)
     confirm {title="Stop this update?", effect="What was pushed already stays.", verb="Stop it"}

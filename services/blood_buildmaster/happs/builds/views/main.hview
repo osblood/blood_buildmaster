@@ -28,6 +28,12 @@ state m_to: string = "integration"
 state m_branch: string = "development"
 state m_look: bool = true
 state push_trouble: string = ""
+# The form for a new builder.
+state adding: bool = false
+state n_name: string = ""
+state n_here: string = "here"
+state n_key: string = ""
+state n_service: string = "blood_builder"
 
 query builds = blood_buildmaster.build.build_search(req={limit=200})
     when tab == "builds" or asking or moving != ""
@@ -35,6 +41,9 @@ query builds = blood_buildmaster.build.build_search(req={limit=200})
 query machines = blood_buildmaster.builders.builders_state()
     when tab == "builders"
     refresh every 60s
+query list = blood_buildmaster.builders.builder_list_full()
+    when tab == "builders"
+    refresh every 30s
 query groups = blood_buildmaster.tags.tag_list()
 query numbers = blood_buildmaster.stats.stats_summary(req={hours=int(hours)})
     when tab == "numbers"
@@ -47,11 +56,12 @@ query updates = blood_buildmaster.locks.lock_run_list_full()
     refresh every 5s
 
 let rows = builds.?value.orValue([])
+let builders = list.?value.orValue([])
+let states = machines.?value.orValue([])
 let tags = groups.?value.orValue([])
 let known = (tags.map(t, t.repos).flatten() + rows.map(b, b.repo)).distinct()
 
 fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "running" ? "Running" : (s == "queued" ? "Waiting" : (s == "checking" ? "Checking" : "Stopped"))))
-fn when_of(t: int) -> string = t == 0 ? "" : string(timestamp(t)).substring(0, 16).replace("T", " ")
 fn took(s: int) -> string = s < 60 ? string(s) + " s" : string(s / 60) + " min " + string(s % 60) + " s"
 
 action ask = call blood_buildmaster.build.build_start(req={repo=f_repo.trim(), git_ref=f_ref.trim(), kind=(f_kind == "blood" ? "blood" : (f_kind == "rust" ? "rust" : (f_kind == "book" ? "book" : "auto"))), level=(f_test ? "test" : "build"), path=f_path.trim(), platforms=[], force=f_force})
@@ -66,6 +76,27 @@ action ask_group = call blood_buildmaster.tags.tag_build(req={tag=f_tag, git_ref
         toast success (string(size(result.filter(r, r.build_sid != ""))) + " builds asked for, " + string(size(result.filter(r, r.build_sid == ""))) + " refused")
         reload builds
     on err: toast danger ("The builds did not start: " + err.message)
+
+action add_builder = call blood_buildmaster.builders.builder_set(data={name=n_name.trim(), hero=(n_here == "here" ? "local" : n_key.trim().lowerAscii()), service=n_service, enabled=true})
+    on ok
+        set adding = false
+        toast success (n_name.trim() + " is on the list")
+        reload list
+        reload machines
+    on err: toast danger ("It was not added: " + err.message)
+
+action use_builder(b: blood_buildmaster/builders/Builder, yes: bool) = call blood_buildmaster.builders.builder_set(data=b.merge({enabled=yes}))
+    on ok
+        reload list
+        reload machines
+    on err: toast danger ("Could not change it: " + err.message)
+
+action remove_builder(sid: string) = call blood_buildmaster.builders.builder_delete(sid=sid)
+    confirm {title="Take this builder off the list?", effect="It gets no builds from here any more, and one that it builds for us now is lost. The machine itself goes on as it is.", verb="Take it off"}
+    on ok
+        reload list
+        reload machines
+    on err: toast danger ("Could not take it off: " + err.message)
 
 # Can it push? Without that only a look works.
 action setup = call blood_buildmaster.promotion.push_setup()
@@ -104,6 +135,14 @@ Column gap=4 padding=5
         if tab == "locks"
             Button "Update lock files" icon="refresh-cw"
                 on click: open_move(kind="locks")
+        if tab == "builders"
+            Button "Add a builder" icon="plus"
+                on click
+                    set n_name = ""
+                    set n_key = ""
+                    set n_here = "here"
+                    set n_service = "blood_builder"
+                    set adding = true
         Button "New build" tone=primary icon="plus"
             on click
                 set what = "repo"
@@ -127,7 +166,7 @@ Column gap=4 padding=5
                     if b.path != ""
                         Text b.path tone=mut size=12
             Col "Of" by=(b.git_ref + " " + b.commit)
-                Column
+                Row gap=1.5
                     Text b.git_ref
                     if b.commit != "" and b.commit != b.git_ref
                         Text b.commit.substring(0, 7) mono=true tone=mut size=12
@@ -136,7 +175,7 @@ Column gap=4 padding=5
             Col "Builder" by=b.builder
                 Text (b.builder == "local" ? "This Hero" : b.builder)
             Col "Began" by=b.?started_at.orValue(0)
-                Text when_of(b.?started_at.orValue(0)) size=12
+                Time at=b.?started_at.orValue(0) never=""
             Col "Took" by=(b.?ended_at.orValue(0) - b.?started_at.orValue(0)) align=right
                 Text (b.?ended_at.orValue(0) > 0 and b.?started_at.orValue(0) > 0 ? took(b.?ended_at.orValue(0) - b.?started_at.orValue(0)) : "") size=12
             Col "State" by=word_of(string(b.state)) filter=true
@@ -155,7 +194,7 @@ Column gap=4 padding=5
             Col "" by=(p.dry_run ? "look" : "")
                 Text (p.dry_run ? "Only a look" : "") tone=mut
             Col "Began" by=p.?started_at.orValue(0)
-                Text when_of(p.?started_at.orValue(0)) size=12
+                Time at=p.?started_at.orValue(0) never=""
             Col "State" by=word_of(string(p.state))
                 Pill word_of(string(p.state)) tone=(p.state == "done" ? "success" : (p.state == "failed" ? "danger" : (p.state == "running" or p.state == "checking" ? "warning" : "neutral")))
             empty
@@ -176,7 +215,7 @@ Column gap=4 padding=5
             Col "" by=(u.dry_run ? "look" : "")
                 Text (u.dry_run ? "Only a look" : "") tone=mut
             Col "Began" by=u.?started_at.orValue(0)
-                Text when_of(u.?started_at.orValue(0)) size=12
+                Time at=u.?started_at.orValue(0) never=""
             Col "State" by=word_of(string(u.state))
                 Pill word_of(string(u.state)) tone=(u.state == "done" ? "success" : (u.state == "failed" ? "danger" : (u.state == "running" ? "warning" : "neutral")))
             empty
@@ -184,28 +223,41 @@ Column gap=4 padding=5
     elif tab == "builders"
         LoadError of=machines title="Could not ask the builders" method="blood_buildmaster.builders.builders_state" retry=true
             on retry: reload machines
-        Table machines.?value.orValue([]) as m key=m.name placeholder="Find a builder" loading=machines.loading page_size=50
-            Col "Builder" by=m.name
-                Text m.name weight=medium
-            Col "State" by=(m.answers ? "Answers" : "No answer") filter=true
+        LoadError of=list title="Could not read the list of builders" method="blood_buildmaster.builders.builder_list_full" retry=true
+            on retry: reload list
+        Table builders as b key=b.name placeholder="Find a builder" loading=list.loading page_size=50
+            Col "Builder" by=b.name
                 Column
-                    Pill (m.answers ? "Answers" : "No answer") tone=(m.answers ? "success" : "danger")
-                    if not m.answers
-                        Text m.?error.orValue("") tone=mut size=12
-            Col "Running" by=m.running align=right
-                Text string(m.running)
-            Col "Waiting" by=m.queued align=right
-                Text string(m.queued)
-            Col "Free places" by=m.free_slots align=right
-                Text string(m.free_slots)
-            Col "Free memory" by=m.free_mb align=right
-                Text (string(m.free_mb / 1024) + " GB")
-            Col "Free disk" by=m.disk_mb align=right
-                Text (string(m.disk_mb / 1024) + " GB")
-            Col "Version" by=m.commit
-                Text (size(m.commit) > 7 ? m.commit.substring(0, 7) : m.commit) mono=true size=12
+                    Text b.name weight=medium
+                    Text ((b.hero == "local" ? "on this Hero" : "on " + b.hero.substring(0, 8)) + (b.service == "blood_builder" ? ", in Blood" : ", in Rust")) tone=mut size=12
+            Col "State" by=(not b.enabled ? "Off" : (states.exists(m, m.name == b.name and m.answers) ? "Answers" : (states.exists(m, m.name == b.name) ? "No answer" : "Asking")))
+                Column
+                    if not b.enabled
+                        Pill "Off"
+                    elif not states.exists(m, m.name == b.name)
+                        Pill "Asking…"
+                    for m in states.filter(m, b.enabled and m.name == b.name) key m.name
+                        Column
+                            Pill (m.answers ? "Answers" : "No answer") tone=(m.answers ? "success" : "danger")
+                            if not m.answers
+                                Text m.?error.orValue("") tone=mut size=12
+            Col "Work" by=states.filter(m, m.name == b.name).map(m, m.running).sum()
+                Text states.filter(m, m.name == b.name and m.answers).map(m, string(m.running) + " running, " + string(m.queued) + " waiting, room for " + string(m.free_slots)).first().orValue("")
+            Col "Free" by=states.filter(m, m.name == b.name).map(m, m.disk_mb).sum()
+                Text states.filter(m, m.name == b.name and m.answers).map(m, string(m.free_mb / 1024) + " GB memory, " + string(m.disk_mb / 1024) + " GB disk").first().orValue("") size=12
+            Col "Builds for" by=states.filter(m, m.name == b.name).map(m, m.platforms.join(" ")).first().orValue("")
+                Text states.filter(m, m.name == b.name).map(m, m.platforms.join(", ")).first().orValue("") size=12
+            Col "Version" by=states.filter(m, m.name == b.name).map(m, m.commit).first().orValue("")
+                Text states.filter(m, m.name == b.name).map(m, size(m.commit) > 7 ? m.commit.substring(0, 7) : (m.answers ? "own build" : "")).first().orValue("") mono=true size=12
+            Col "" width="60px" sort=false
+                MenuButton "•••" size=sm title=("What to do with " + b.name)
+                    menu
+                        MenuItem (b.enabled ? "Send it no builds" : "Send it builds again")
+                            on click: use_builder(b=b, yes=(not b.enabled))
+                        MenuItem "Take it off the list" tone=danger
+                            on click: remove_builder(sid=string(b.?sid.orValue("0000")))
             empty
-                EmptyState "No builders yet. Add one with: blood_buildmaster builder-add NAME KEY" icon="wrench"
+                EmptyState "No builder yet: nothing in Blood or Rust can be built" icon="wrench"
     else
         LoadError of=numbers title="Could not read the numbers" method="blood_buildmaster.stats.stats_summary" retry=true
             on retry: reload numbers
@@ -234,6 +286,23 @@ Column gap=4 padding=5
                             Text (g.done == 0 ? "" : took(g.ran_p50_s))
                         empty
                             EmptyState "Nothing was built in this time" icon="bar-chart"
+    Modal title="Add a builder" open=adding width=560
+        on close: set adding = false
+        Column gap=3
+            Field "Name" hint="Small letters, digits and _: this is how you see it in the list of builds."
+                TextInput value<=>n_name placeholder="my_builder" mono=true
+            Field "Where" hint="A Hero is on the list once, with one builder."
+                Segmented options=["here", "far"] labels=["On this Hero", "On another Hero"] value<=>n_here
+            if n_here == "far"
+                Field "The key of its router" hint="64 digits. Its router must let ours call the builder."
+                    TextInput value<=>n_key mono=true
+            Field "Which builder"
+                Segmented options=["blood_builder", "hero_builder"] labels=["The one in Blood", "The one in Rust"] value<=>n_service
+        slot actions
+            Button "Cancel"
+                on click: set adding = false
+            Button "Add" tone=primary disabled=(not n_name.trim().matches("^[a-z][a-z0-9_]*$") or n_name.trim() == "local" or (n_here == "far" and not n_key.trim().matches("^[0-9a-fA-F]{64}$")) or add_builder.running)
+                on click: add_builder()
     Modal title="New build" open=asking width=560
         on close: set asking = false
         Column gap=3

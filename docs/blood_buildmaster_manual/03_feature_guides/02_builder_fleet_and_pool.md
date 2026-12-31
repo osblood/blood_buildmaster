@@ -1,13 +1,43 @@
 # Builder Fleet and Drop Pool
 
-Blood Buildmaster delegates all Blood and Rust program compilation to one or more `hero_builder` services reachable over `hero_router`, and transfers finished binaries through the router's **drop pool**.
+Blood Buildmaster delegates all Blood and Rust program compilation to one or more builders that it reaches over `hero_router`, and transfers finished binaries through the router's **drop pool**.
 
 <!-- mdbooklet:image width="100%" align="center" caption="The Builders tab queries every enabled builder in real time, displaying reachability, active and queued jobs, free build slots, free RAM, free disk space, and running builder commit." -->
 ![Builders fleet status view in hnav](../img/06_builders.png)
 
+## Two Builders to Choose From
+
+| Service | Written in | Builds | Use it |
+|---|---|---|---|
+| `blood_builder` (program `hbuilder`) | Blood | Blood and Rust | for a new set-up |
+| `hero_builder` | Rust | Blood and Rust | on the machines of the big farm |
+
+Both answer the same calls, so one master can use both kinds at the same time. A Hero is on the list once: with one builder, not with both.
+
+## One Master and One Builder
+
+Both run under the same user of one Hero:
+
+```bash
+hbuildmaster --start
+hbuilder --start
+printf %s my_builder  | lab secrets set HERO_BUILDER_NODE_NAME
+printf %s my_pool     | lab secrets set HERO_BUILDER_POOL     # a drop pool that this Hero may write in
+lab secrets set FORGE_TOKEN_BUILD                             # the token on standard input; for private repositories
+hbuilder --restart
+hbuildmaster builder-add my_builder local blood_builder
+```
+
+Then see it work: `hbuildmaster builders` shows one line, and each of these ends with `done`:
+
+```bash
+hbuildmaster build blood_code/blood_oschema --wait            # Blood
+hbuildmaster build lhumina_research/hero_telephone --wait     # Rust
+```
+
 ## Managing Builders
 
-Every builder is registered by a short lowercase name (letters, digits, and `_`) and either `local` (the `hero_builder` running on the same Hero) or the 64-hex `hero_router` key of a remote builder machine.
+Every builder is registered by a short lowercase name (letters, digits, and `_`) and either `local` (the builder on the same Hero) or the 64-hex `hero_router` key of a remote builder machine.
 
 <!-- mdbooklet:avoid-break-start -->
 ```bash
@@ -17,6 +47,9 @@ hbuildmaster builder-add eu_builder_1 <64-hex-router-key>
 # Register the builder running on this same Hero
 hbuildmaster builder-add here local
 
+# Say which service it is, when both kinds run there
+hbuildmaster builder-add here local blood_builder
+
 # Query every enabled builder right now
 hbuildmaster builders
 
@@ -25,7 +58,11 @@ hbuildmaster builder-remove eu_builder_1
 ```
 <!-- mdbooklet:avoid-break-end -->
 
-When you add or check a builder, Blood Buildmaster probes `hero_builder` (and falls back automatically to the legacy service name `hero_rust_builder` if needed) over `rpc_bin.sock`. Ensure the remote builder's `hero_router` allows your Buildmaster Hero to call its builder service; otherwise checks report `no answer` or timeout after 20 seconds.
+**The same in the app:** on the tab **Builders**, press **Add a builder**. With the button at the end of a row you send a builder no builds for a while, or take it off the list.
+
+![Add a builder in the app](../img/08_add_builder.png)
+
+When you name no service, the master tries `hero_builder`, then `blood_builder`, then the old name `hero_rust_builder`, and uses the first that answers. **When both kinds run on that Hero, name the one you mean.** Ensure the remote builder's `hero_router` allows your Buildmaster Hero to call its builder service; otherwise checks report `no answer` or timeout after 20 seconds.
 
 ## How Placement Scheduling Works
 
@@ -41,7 +78,7 @@ Among the eligible builders, Blood Buildmaster hands the job to the builder with
 
 ## Managing the Drop Pool (`hero_builds`)
 
-Remote builders publish compiled binaries into a shared `hero_router` drop pool (default name: `hero_builds`). Before marking a build `done`, Blood Buildmaster downloads the artifacts from the drop pool to its local build directory and stores each file's 48-hex drop hash.
+Builders publish compiled binaries into a `hero_router` drop pool. A builder on this Hero says itself which one it uses (`HERO_BUILDER_POOL`), and needs no setting here. Builders on other Heroes share one (default name: `hero_builds`). Before marking a build `done`, Blood Buildmaster downloads the artifacts from the drop pool to its local build directory and stores each file's 48-hex drop hash.
 
 If your Buildmaster Hero operates a different local pool with the same name as a remote builder's pool, introduce the remote pool under an alias (`pool_introduce` with `local_name`) and set `BLOOD_BUILDMASTER_FAR_POOL` to that alias. To inspect or manage a pool hosted on another Hero's router, set `BLOOD_BUILDMASTER_POOL_HERO` to that router's 64-hex key.
 
