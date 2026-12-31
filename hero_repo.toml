@@ -29,3 +29,23 @@ dependencies = []
 name = "blood_buildmaster"
 server_args = ["--server"]
 description = "The server (--server) and the command line."
+
+[[content]]
+name         = "blood_buildmaster_docs"
+path         = "docs"
+display      = "Blood Buildmaster Docs"
+description  = "Documentation collection for blood_buildmaster."
+version      = "0.1.0"
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_buildmaster_manual"
+path         = "docs/blood_buildmaster_manual"
+display      = "Blood Buildmaster Manual"
+description  = "End-user and operator manual for blood_buildmaster."
+version      = "0.1.0"
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []

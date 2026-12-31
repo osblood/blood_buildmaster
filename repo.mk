@@ -7,3 +7,12 @@ clients: ## Make the api.blood of builder, sal and router again, from the checko
 .PHONY: image
 image: ## The image that builds run in, when they run in a container. Needs docker
 	@scripts/image.sh
+
+HDOCS ?= $(firstword $(wildcard $(BIN)/hdocs) $(shell command -v hdocs 2>/dev/null))
+
+.PHONY: docs-check docs-build
+docs-check: ## Verify manual chapter order and links
+	@$(HDOCS) check docs/blood_buildmaster_manual
+
+docs-build: ## Build the manual (PDF and ebook) in strict mode
+	@$(HDOCS) build docs/blood_buildmaster_manual --strict
