@@ -1,6 +1,6 @@
 # Builder Fleet and Drop Pool
 
-Blood Buildmaster delegates all Blood and Rust program compilation to one or more builders that it reaches over `hero_router`, and transfers finished binaries through the router's **drop pool**.
+Blood Buildmaster delegates all Blood and Rust app compilation to one or more builders that it reaches over `hero_router`, and transfers finished binaries through the router's **drop pool**.
 
 <!-- mdbooklet:image width="100%" align="center" caption="The Builders tab queries every enabled builder in real time, displaying reachability, active and queued jobs, free build slots, free RAM, free disk space, and running builder commit." -->
 ![Builders fleet status view in hnav](../img/06_builders.png)
@@ -9,7 +9,7 @@ Blood Buildmaster delegates all Blood and Rust program compilation to one or mor
 
 | Service | Written in | Builds | Use it |
 |---|---|---|---|
-| `blood_builder` (program `hbuilder`) | Blood | Blood and Rust | for a new set-up |
+| `blood_builder` (app `hbuilder`) | Blood | Blood and Rust | for a new set-up |
 | `hero_builder` | Rust | Blood and Rust | on the machines of the big farm |
 
 Both answer the same calls, so one master can use both kinds at the same time. A Hero is on the list once: with one builder, not with both.

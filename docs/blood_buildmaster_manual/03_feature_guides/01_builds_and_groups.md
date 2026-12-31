@@ -62,7 +62,7 @@ hbuildmaster tag-build farm --test --force
 
 ## Artifact Storage, Downloads, and Retention
 
-Every completed build stores its output files under `$PATH_VAR/blood_buildmaster/builds/<sid>/files` alongside its build `log`. For programs built on remote `hero_builder` nodes, artifacts are fetched from the builder's drop pool before the build transitions to `done`, and each `BuiltFile` records its filename, target platform, byte size, SHA-256 checksum, and drop-pool hash.
+Every completed build stores its output files under `$PATH_VAR/blood_buildmaster/builds/<sid>/files` alongside its build `log`. For apps built on remote `hero_builder` nodes, artifacts are fetched from the builder's drop pool before the build transitions to `done`, and each `BuiltFile` records its filename, target platform, byte size, SHA-256 checksum, and drop-pool hash.
 
 ### Downloading Artifacts
 
@@ -87,7 +87,7 @@ Older build folders and their artifacts are pruned automatically, while their su
 
 ## Testing Finished Binaries in Fresh Containers (`try`)
 
-After a program build completes, you can smoke-test its output files inside an isolated, disposable container managed by `hero_system_sal`:
+After an app build completes, you can smoke-test its output files inside an isolated, disposable container managed by `hero_system_sal`:
 
 ```bash
 hbuildmaster try 0101 '/build/hpub --info'

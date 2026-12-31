@@ -11,7 +11,7 @@ Lock runs operate sequentially—one at a time, sharing the service's clean repo
 
 1. **Dependency ordering**: Repositories are sorted so upstream libraries (such as `hero_lib` and `hero_lib_osis`) are updated before downstream services that depend on them.
 2. **Hero-only scope**: Only Hero Git dependencies referenced in `Cargo.lock` are advanced to the newest commit of their tracked branch. Third-party crate versions stay untouched, and an upstream commit that only changed another `Cargo.lock` does not trigger cascading churn.
-3. **Blood repositories**: Blood repositories do not carry lock files to advance—builders always compile Blood programs against the latest `blood_lib` of their branch—so they are immediately marked **Up to date**.
+3. **Blood repositories**: Blood repositories do not carry lock files to advance—builders always compile Blood apps against the latest `blood_lib` of their branch—so they are immediately marked **Up to date**.
 4. **Dry-run vs. live push**:
    - With **Only look, change nothing** (`--dry-run`), Buildmaster reports which repositories are `Up to date` and which are `Behind`, listing every dependency movement as `<owner/name> <old7> -> <new7>`. Nothing is built or pushed.
    - Without `--dry-run`, each behind repository receives a signed commit updating its `Cargo.lock`, is built and tested on a temporary gate branch, and is pushed non-destructively (never force-pushed) to the target branch.
