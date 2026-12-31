@@ -267,11 +267,14 @@ priv fn own(args: Vec<str>) -> Option<u8>
         ("try", 3) => return .Some(try_it(w[1], w[2], a.options.lookup("--image") ?? "ubuntu:24.04")?),
         ("builders", 1) => {
             for s in buildmaster.builders.BuildersApi.builders_state()? {
-                command_line.say(if s.answers { "${s.name}  ${s.free_slots} free, ${s.running} running, ${s.queued} waiting  ${s.cpu_cores} cores  ${std.text.join(s.platforms, " ")}" } else { "${s.name}  no: ${s.error ?? ""}" })
+                command_line.say(if s.answers { "${s.name}  ${s.free_slots} free, ${s.running} running, ${s.queued} waiting  ${s.cpu_cores} cores  ${s.r#service}  ${std.text.join(s.platforms, " ")}" } else { "${s.name}  no: ${s.error ?? ""}" })
             }
         },
-        ("builder-add", 3) => {
-            let _ = buildmaster.builders.BuildersRows.builder_set(buildmaster.builders.Builder { name: w[1].clone(), hero: w[2].clone() })?
+        ("builder-add", 3) | ("builder-add", 4) => {
+            let row = buildmaster.builders.Builder { name: w[1].clone(), hero: w[2].clone() }
+            // Which of the two, on a Hero with both the builder in Rust and that in Blood.
+            if w.len() == 4 { row.r#service = w[3].clone() }
+            let _ = buildmaster.builders.BuildersRows.builder_set(row)?
             let s = buildmaster.builders.BuildersApi.builder_check(w[1])?
             command_line.say(if s.answers { "${s.name} answers: ${std.text.join(s.platforms, " ")}" } else { "${s.name} is on the list, and does not answer yet: ${s.error ?? ""}" })
         },

@@ -37,19 +37,19 @@ From the command line:
 
 ```bash
 # Dry-run promotion of a tagged group from development to integration
-blood_buildmaster promote development integration --tag core --dry-run
+hbuildmaster promote development integration --tag core --dry-run
 
 # Live gated promotion of two repositories
-blood_buildmaster promote development integration \
+hbuildmaster promote development integration \
   blood_code/blood_buildmaster blood_code/blood_publisher
 
 # Inspect recent promotions, details, live logs, or cancel an active run
-blood_buildmaster promotions
-blood_buildmaster promotion 0201
-blood_buildmaster promotion-log 0201
-blood_buildmaster promotion-cancel 0201
+hbuildmaster promotions
+hbuildmaster promotion 0201
+hbuildmaster promotion-log 0201
+hbuildmaster promotion-cancel 0201
 ```
 
 ## Push Readiness Prerequisites
 
-Live promotions (and live lock updates) require three secrets on the Buildmaster Hero—`BLOOD_BUILDMASTER_PUSH_TOKEN`, `BLOOD_BUILDMASTER_PUSH_NAME`, and `BLOOD_BUILDMASTER_PUSH_EMAIL`—plus registering Buildmaster's Ed25519 commit-signing public key on that Forge account. Run `blood_buildmaster push-setup` at any time to verify readiness and display the public key. Note that promotions push directly rather than opening pull requests, so target branches must allow direct pushes from the configured push account.
+Live promotions (and live lock updates) require three secrets on the Buildmaster Hero—`BLOOD_BUILDMASTER_PUSH_TOKEN`, `BLOOD_BUILDMASTER_PUSH_NAME`, and `BLOOD_BUILDMASTER_PUSH_EMAIL`—plus registering Buildmaster's Ed25519 commit-signing public key on that Forge account. Run `hbuildmaster push-setup` at any time to verify readiness and display the public key. Note that promotions push directly rather than opening pull requests, so target branches must allow direct pushes from the configured push account.

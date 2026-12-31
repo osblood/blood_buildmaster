@@ -4,12 +4,12 @@ namespace buildmaster.builders
 /// How a builder is, from what it says itself.
 priv fn told(b: Builder, s: builder.SystemStatus) -> BuilderState {
     BuilderState {
-        name: b.name.clone(), answers: true, commit: s.build_commit.clone(), platforms: s.platforms.clone(), running: s.running, queued: s.queued,
+        name: b.name.clone(), answers: true, r#service: b.r#service.clone(), commit: s.build_commit.clone(), platforms: s.platforms.clone(), running: s.running, queued: s.queued,
         free_slots: s.free_slots ?? 0, cpu_cores: s.cpu_cores, free_mb: s.mem_available_mb, disk_mb: s.disk_free_mb,
     }
 }
 
-priv fn silent(b: Builder, why: str) -> BuilderState { BuilderState { name: b.name.clone(), answers: false, error: .Some(why.clone()) } }
+priv fn silent(b: Builder, why: str) -> BuilderState { BuilderState { name: b.name.clone(), answers: false, r#service: b.r#service.clone(), error: .Some(why.clone()) } }
 
 /// Asks a builder how it is. The name of its service is part of every call, and an update of the builder can change it:
 /// when it does not answer to the one that we know, the other is tried, and remembered.

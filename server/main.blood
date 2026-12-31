@@ -19,7 +19,8 @@ priv const OWN: str = "
   try SID SCRIPT       run SCRIPT in a new container, with the files in /build
         --image NAME (ubuntu:24.04)
   builders             the machines that build, asked now
-  builder-add NAME KEY    a machine, by the key of its router
+  builder-add NAME KEY [SERVICE]    a machine, by the key of its router (local: this Hero);
+        SERVICE when it has two: hero_builder (in Rust) or blood_builder (in Blood)
   builder-remove NAME     take it off the list
   tags                 the groups of repositories
   tag REPO TAG,TAG     the tags of a repository; - takes all away

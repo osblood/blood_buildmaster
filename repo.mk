@@ -1,4 +1,8 @@
 # blood_buildmaster: it calls hero_builder and hero_system_sal, with clients made from their schemas.
+# The program is hbuildmaster (server/): the server and the command line. The service keeps the name blood_buildmaster.
+NAME     = hbuildmaster
+CONTRACT = blood_buildmaster
+
 ##@ blood_buildmaster
 .PHONY: clients
 clients: ## Make the api.blood of builder, sal and router again, from the checkouts beside this one

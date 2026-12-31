@@ -29,13 +29,13 @@ The CLI `stats` command reports both median (`p50`) and tail (`p95`) timings ove
 
 ```bash
 # Last 24 hours (default)
-blood_buildmaster stats
+hbuildmaster stats
 
 # Last 7 days (168 hours)
-blood_buildmaster stats 168
+hbuildmaster stats 168
 
 # Last 30 days (720 hours)
-blood_buildmaster stats 720
+hbuildmaster stats 720
 ```
 
 A rising **Usual wait** (`queued_p50_s` / `queued_p95_s`) while **Now running** stays near your fleet's slot capacity is the clearest signal to add another `hero_builder` node via `builder-add`.

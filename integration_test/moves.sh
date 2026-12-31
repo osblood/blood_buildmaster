@@ -3,7 +3,7 @@
 # own Forge account that is made here and deleted at the end. First: make run. For this time our FORGE_TOKEN is the one that pushes.
 set -euo pipefail
 name=blood_buildmaster
-bin=${PATH_BIN:-$HOME/hero/bin}/$name
+bin=${PATH_BIN:-$HOME/hero/bin}/hbuildmaster
 api=https://forge.ourworld.tf/api/v1
 [ -z "$(lab secrets get BLOOD_BUILDMASTER_PUSH_TOKEN 2>/dev/null || true)" ] || { echo "SKIPPED: this service has a token to push with already, and this test would change it"; exit 0; }
 forge() { local m=$1 u=$2; shift 2; printf 'header = "Authorization: token %s"\n' "$(lab secrets get FORGE_TOKEN)" | curl -sS -m 30 -K - -X "$m" -H 'Content-Type: application/json' "$api$u" "$@"; }

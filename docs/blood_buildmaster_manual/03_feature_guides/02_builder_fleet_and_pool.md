@@ -12,16 +12,16 @@ Every builder is registered by a short lowercase name (letters, digits, and `_`)
 <!-- mdbooklet:avoid-break-start -->
 ```bash
 # Register a remote builder by its 64-hex hero_router key
-blood_buildmaster builder-add eu_builder_1 <64-hex-router-key>
+hbuildmaster builder-add eu_builder_1 <64-hex-router-key>
 
 # Register the builder running on this same Hero
-blood_buildmaster builder-add here local
+hbuildmaster builder-add here local
 
 # Query every enabled builder right now
-blood_buildmaster builders
+hbuildmaster builders
 
 # Remove a builder from the scheduling list
-blood_buildmaster builder-remove eu_builder_1
+hbuildmaster builder-remove eu_builder_1
 ```
 <!-- mdbooklet:avoid-break-end -->
 
@@ -37,7 +37,7 @@ When a Blood or Rust build is queued, the remote scheduler polls enabled builder
 - Has a self-update pending (`update_pending`) or is above its high disk-space watermark (`above_high_watermark`).
 - Has zero free build slots (`free_slots == 0`).
 
-Among the eligible builders, Blood Buildmaster hands the job to the builder with the **most free slots**. If no builder can currently take the job, the build stays `queued` and its `waits_for` message explains why (visible in the Build detail screen and `blood_buildmaster builds`).
+Among the eligible builders, Blood Buildmaster hands the job to the builder with the **most free slots**. If no builder can currently take the job, the build stays `queued` and its `waits_for` message explains why (visible in the Build detail screen and `hbuildmaster builds`).
 
 ## Managing the Drop Pool (`hero_builds`)
 
@@ -52,20 +52,20 @@ All pool operations require admin access and are authorized by the target `hero_
 <!-- mdbooklet:avoid-break-start -->
 ```bash
 # Show pool configuration, replication copies, max file size, and members
-blood_buildmaster pool
-blood_buildmaster pool hero_builds
+hbuildmaster pool
+hbuildmaster pool hero_builds
 
 # Grant or update a Hero's roles in the pool (comma-separated: admin, writer, stores, or none)
-blood_buildmaster pool-member <64-hex-router-key> writer,stores eu_builder_1
+hbuildmaster pool-member <64-hex-router-key> writer,stores eu_builder_1
 
 # Revoke a Hero's access by setting roles to none
-blood_buildmaster pool-member <64-hex-router-key> none eu_builder_1
+hbuildmaster pool-member <64-hex-router-key> none eu_builder_1
 
 # List all artifacts from completed builds currently tracked in the pool and their copy counts
-blood_buildmaster pool-files hero_builds
+hbuildmaster pool-files hero_builds
 
 # Delete a completed build's artifacts from the drop pool
-blood_buildmaster pool-remove 0101
+hbuildmaster pool-remove 0101
 ```
 <!-- mdbooklet:avoid-break-end -->
 

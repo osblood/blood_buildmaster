@@ -27,7 +27,7 @@ Repositories can be organized into named groups called **tags** (lowercase lette
 Load the standard Hero tag catalog with:
 
 ```bash
-blood_buildmaster tags-defaults
+hbuildmaster tags-defaults
 ```
 
 <!-- mdbooklet:avoid-break-start -->
@@ -48,16 +48,16 @@ You can also create custom tags, update repository memberships, or trigger a gro
 
 ```bash
 # Assign custom tags (replaces existing tags on that repository)
-blood_buildmaster tag blood_code/blood_office apps,locks
+hbuildmaster tag blood_code/blood_office apps,locks
 
 # Remove all tags from a repository
-blood_buildmaster tag blood_code/blood_office -
+hbuildmaster tag blood_code/blood_office -
 
 # Build every repository carrying the "core" tag on development
-blood_buildmaster tag-build core development
+hbuildmaster tag-build core development
 
 # Run test-only verification across a tag group
-blood_buildmaster tag-build farm --test --force
+hbuildmaster tag-build farm --test --force
 ```
 
 ## Artifact Storage, Downloads, and Retention
@@ -70,10 +70,10 @@ In `hnav`, open any completed build and click **Copy command** beside the desire
 
 ```bash
 # List the files left by a build
-blood_buildmaster show 0101
+hbuildmaster show 0101
 
 # Download one artifact to the current directory
-blood_buildmaster fetch 0101 book.pdf ./book.pdf
+hbuildmaster fetch 0101 book.pdf ./book.pdf
 ```
 
 ### Automatic Retention Policy
@@ -83,15 +83,15 @@ To keep disk usage bounded while preserving recent history for debugging, Blood 
 - The **5 newest successful (`done`) builds**, and
 - The **5 newest non-successful (`failed` or `cancelled`) builds**.
 
-Older build folders and their artifacts are pruned automatically, while their summary metrics remain in 90-day statistics (`stats`). You can also remove any finished build manually with `blood_buildmaster remove <sid>` or the **Remove** button in `hnav`.
+Older build folders and their artifacts are pruned automatically, while their summary metrics remain in 90-day statistics (`stats`). You can also remove any finished build manually with `hbuildmaster remove <sid>` or the **Remove** button in `hnav`.
 
 ## Testing Finished Binaries in Fresh Containers (`try`)
 
 After a program build completes, you can smoke-test its output files inside an isolated, disposable container managed by `hero_system_sal`:
 
 ```bash
-blood_buildmaster try 0101 '/build/hpub --info'
-blood_buildmaster try 0101 '/build/my_bin --version' --image ubuntu:24.04
+hbuildmaster try 0101 '/build/hpub --info'
+hbuildmaster try 0101 '/build/my_bin --version' --image ubuntu:24.04
 ```
 
 Buildmaster copies the build's files into `/build` inside a brand-new container, runs your shell script, captures up to 64 KiB of combined output and the exit code, and destroys the container immediately afterward. The container cannot see any host directories. Set `BLOOD_BUILDMASTER_TRIAL_HERO` to `local` or a 64-hex router key to choose which Hero's `hero_system_sal` executes trials.

@@ -7,7 +7,7 @@ This five-minute walkthrough shows how to open the **Builds** app in Hero Naviga
 Before following this walkthrough, confirm that:
 
 1. `hero_router` is running on your workstation or target Hero.
-2. `blood_buildmaster` is running on the local Hero (`blood_buildmaster --status` exits with `0`) or on a peer Hero reachable through `hero_router`.
+2. `blood_buildmaster` is running on the local Hero (`hbuildmaster --status` exits with `0`) or on a peer Hero reachable through `hero_router`.
 3. Your Hero identity has **admin** access on that `blood_buildmaster` if you plan to start builds, promotions, or lock updates (read-only browsing works for any authorized caller).
 
 ## Step 1: Open the Builds App in `hnav`
@@ -47,10 +47,10 @@ Prefer the command line? The exact same build can be launched and streamed from 
 
 ```bash
 # Build a Blood repository and follow the log until completion
-blood_buildmaster build blood_code/blood_publisher --wait
+hbuildmaster build blood_code/blood_publisher --wait
 
 # Build a documentation book into PDF and ebook
-blood_buildmaster build blood_code/blood_doc_generator \
+hbuildmaster build blood_code/blood_doc_generator \
   --path docs/blood_doc_generator_manual --wait
 ```
 
@@ -67,7 +67,7 @@ From this screen you can:
 - **Download output files**: Once the state pill turns **Done**, the **Files** card lists every artifact with its target platform and size. Click **Copy command** beside any file to copy its ready-to-run download command:
 
 ```bash
-blood_buildmaster fetch 0101 book.pdf ./book.pdf
+hbuildmaster fetch 0101 book.pdf ./book.pdf
 ```
 
 - **Rebuild or clean up**: Use **Build again** to force a fresh build with the same settings, or **Remove** to delete a completed build along with its stored log and files.

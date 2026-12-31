@@ -2,8 +2,8 @@
 /// here, and note what came of them. A builder sees by itself what a repository is.
 namespace buildmaster
 
-/// Names of the service of a builder: today's, and the one from before its rename.
-pub const BUILDER_NAMES: [str; 2] = ["hero_builder", "hero_rust_builder"]
+/// Names of the service of a builder: the one in Rust, the one in Blood, and that in Rust from before its rename.
+pub const BUILDER_NAMES: [str; 3] = ["hero_builder", "blood_builder", "hero_rust_builder"]
 
 priv const GONE_AFTER_S: i64 = 900
 
@@ -138,6 +138,13 @@ priv fn files_of(r: builder.BuildResult, pool: str) -> Vec<buildmaster.build.Bui
     } for a in r.artifacts]
 }
 
+/// The pool that our router finds the files in. A builder of this same Hero says it itself; one elsewhere may call it by another name than we do.
+pub fn pool_of(said: Vec<builder.PlatformReport>, is_here: bool, far: str) -> str {
+    if !is_here { return far.clone() }
+    for p in said { if !p.pool.is_empty() { return p.pool.clone() } }
+    "hero_builds"
+}
+
 /// One `drop_read`.
 priv const PIECE: u64 = 4_194_304
 
@@ -249,7 +256,7 @@ priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Hom
     } catch { std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" } }
     if !r.done || !chunk.done { let _ = silent.remove(sid); return }
     // Its files are with it before it is done. The pool may still copy them.
-    let files = files_of(r, if found[0].hero == LOCAL { "hero_builds" } else { p.far_pool })
+    let files = files_of(r, pool_of(if r.build is .Some(made) { made.platform_reports ?? [] } else { [] }, found[0].hero == LOCAL, p.far_pool))
     if r.job.status == .Succeeded && b.level == .Build {
         match (try brought(b, files)) {
             .Ok(here) => files = here,
@@ -338,4 +345,11 @@ test "a program is known by its name, without its platform" {
     assert plain_name(f) == "hpub"
     f.name = "x-web-dist.tar.gz"
     assert plain_name(f) == "x-web-dist.tar.gz"
+}
+
+test "the files of a builder on this Hero come from the pool that it names" {
+    let said: Vec<builder.PlatformReport> = []
+    assert pool_of(said, true, "far") == "hero_builds" && pool_of(said, false, "far") == "far"
+    said.push(builder.PlatformReport { platform: "linux-x86_64", pool: "ours" })
+    assert pool_of(said, true, "far") == "ours" && pool_of(said, false, "far") == "far"
 }

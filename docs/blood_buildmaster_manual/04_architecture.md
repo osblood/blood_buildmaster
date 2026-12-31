@@ -1,6 +1,6 @@
 # Architecture
 
-Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`) written in Blood. Its server binary embeds all OSchema definitions, the `Builds` Navigator happ (`services/blood_buildmaster/happs/builds`), and the CLI client—so one executable provides the daemon, operator commands, and UI metadata with zero external HTTP stack.
+Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`, the program `hbuildmaster`) written in Blood. Its server binary embeds all OSchema definitions, the `Builds` Navigator happ (`services/blood_buildmaster/happs/builds`), and the CLI client—so one executable provides the daemon, operator commands, and UI metadata with zero external HTTP stack.
 
 ## Service Domains
 
@@ -56,7 +56,7 @@ data = [1, 1, 1, 1, 1, 0, 1, 1]
 
 ## Runtime Workers and Concurrency
 
-When `blood_buildmaster --server` starts, it recovers any interrupted state, prunes statistics older than 90 days, and launches six cooperative background tasks alongside the `rpc_bin.sock` listener:
+When `hbuildmaster --server` starts, it recovers any interrupted state, prunes statistics older than 90 days, and launches six cooperative background tasks alongside the `rpc_bin.sock` listener:
 
 <!-- mdbooklet:avoid-break-start -->
 | Worker Task | Responsibility | Concurrency |

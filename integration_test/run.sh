@@ -3,7 +3,7 @@
 # It has a small Blood repository and a Rust one built by a builder, so one must be on the list, and makes a book here; with BLOOD_BUILDMASTER_TRIAL_HERO set it tries a program in a container. What it made is removed again.
 set -euo pipefail
 name=blood_buildmaster
-bin=${PATH_BIN:-$HOME/hero/bin}/$name
+bin=${PATH_BIN:-$HOME/hero/bin}/hbuildmaster
 socket=${PATH_SOCKETS:-$HOME/hero/var/sockets}/local/$name/rpc_bin.sock
 BLOOD=${BLOOD_REPO:-blood_code/blood_publisher}
 BOOK=${BOOK:-lhumina_code/hero_lib docs/hero_lib_manual}

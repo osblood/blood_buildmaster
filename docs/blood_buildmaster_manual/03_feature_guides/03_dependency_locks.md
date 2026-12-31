@@ -29,19 +29,19 @@ From the command line:
 
 ```bash
 # Dry-run check across all repositories tagged "locks" on development
-blood_buildmaster locks --tag locks --dry-run
+hbuildmaster locks --tag locks --dry-run
 
 # Dry-run check on specific repositories on integration
-blood_buildmaster locks lhumina_code/hero_proxy lhumina_code/hero_lab \
+hbuildmaster locks lhumina_code/hero_proxy lhumina_code/hero_lab \
   --branch integration --dry-run
 
 # Live update: build, test, and push updated Cargo.lock files
-blood_buildmaster locks --tag locks --branch development
+hbuildmaster locks --tag locks --branch development
 
 # List recent lock runs, inspect one, or cancel a running update
-blood_buildmaster lock-runs
-blood_buildmaster lock-run 0101
-blood_buildmaster lock-cancel 0101
+hbuildmaster lock-runs
+hbuildmaster lock-run 0101
+hbuildmaster lock-cancel 0101
 ```
 
 ## Scheduling Periodic Lock Runs
