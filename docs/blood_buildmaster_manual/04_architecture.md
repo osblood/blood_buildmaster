@@ -1,6 +1,6 @@
 # Architecture
 
-Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`, the app `hbuildmaster`) written in Blood. Its server binary embeds all OSchema definitions, the `Builds` Navigator happ (`services/blood_buildmaster/happs/builds`), and the CLI client—so one executable provides the daemon, operator commands, and UI metadata with zero external HTTP stack.
+Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`, the app `hbuildmaster`) written in Blood. Its server binary embeds all OSchema definitions, the `Builds` Navigator happ (`services/blood_buildmaster/happs2/builds`), and the CLI client—so one executable provides the daemon, operator commands, and UI metadata with zero external HTTP stack.
 
 ## Service Domains
 

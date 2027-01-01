@@ -13,7 +13,7 @@ Before following this walkthrough, confirm that:
 
 ## Step 1: Open the Builds App in `hnav`
 
-Blood Buildmaster ships its user interface (`Builds`) embedded inside the service binary and in `services/blood_buildmaster/happs/builds`. Launch it directly from the terminal:
+Blood Buildmaster ships its user interface (`Builds`) embedded inside the service binary and in `services/blood_buildmaster/happs2/builds`. Launch it directly from the terminal:
 
 ```bash
 # Open the Builds app for your local Hero
@@ -23,7 +23,7 @@ hnav --app blood_buildmaster/builds
 hnav root:blood_buildmaster/builds
 
 # Open directly from a local repository checkout (useful during development)
-hnav --app /path/to/blood_buildmaster/services/blood_buildmaster/happs/builds
+hnav --app /path/to/blood_buildmaster/services/blood_buildmaster/happs2/builds
 ```
 
 The window opens on the **Builds** tab, with seven tabs across the top: **Builds**, **Repositories** (each branch, its newest commit and how that went), **Downloads**, **Promotions**, **Lock files**, **Builders**, and **Numbers**. The list refreshes automatically every 5 seconds while you stay on the tab.

@@ -27,7 +27,7 @@ hbuildmaster try <sid> '/build/hpub --info'
 
 ## The app Builds
 
-In the Navigator, out of this program: ask for a build of one repository or of a group, follow its log, stop it, build again, move repositories to the next branch, update lock files, and see the builders and how the builds of a week went. It is in `services/blood_buildmaster/happs/builds` (Hero Navigator) and, the same, in `happs2/builds` (`hnav`).
+In the Navigator, out of this program: ask for a build of one repository or of a group, follow its log, stop it, build again, move repositories to the next branch, update lock files, and see the builders and how the builds of a week went. It is in `services/blood_buildmaster/happs2/builds` (Hero Navigator) and, the same, in `happs2/builds` (`hnav`).
 
 ```bash
 hnav --app blood_buildmaster/builds      # that of this Hero
