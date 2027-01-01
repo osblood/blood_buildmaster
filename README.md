@@ -84,7 +84,7 @@ hbuildmaster pool                                    # who may write in the drop
 
 ## What it leaves out
 
-The pushes of `blood_code` are built here, and only here since 2027-01-01: the webhook of the Forge starts them, the builders (`blood_builder`) do the work, and <https://builds.twin.tf> offers the result. The Rust build master (`hero_build_master`) builds all Rust repositories. It also passes on the whole API of the Forge (users, issues, pull requests), and serves the files of each branch to browsers and to `lab`: that is not here.
+The pushes of `blood_code` are built here, and only here since 2027-01-01: the webhook of the Forge starts them, the builders (`blood_builder`) do the work, and <https://builds.twin.tf> offers the result. The Rust build master (`hero_build_master`) builds all Rust repositories. It also passes on the whole API of the Forge (users, issues, pull requests), and serves the files of each branch to browsers and to `lab`: that is not here. A promotion here opens no pull request: it pushes, so a branch that only takes pull requests refuses it.
 
 ## Work on it
 
