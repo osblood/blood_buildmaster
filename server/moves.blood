@@ -108,12 +108,16 @@ priv fn beside(workspace: str, services: bool) -> Vec<str> {
     // `hero_link` is of blood_lib; all others with that name are of the windows.
     let w = workspace.replace("\"lib/hero_link\"", "")
     if w.contains("\"lib/poraui") || w.contains("\"lib/hero") { out.push("blood_code/poraui") }
-    if workspace.contains("\"lib/mycelium_node\"") { out.push("blood_code/blood_mycelium") }
+    // The libraries that live in blood_mycelium: as `home_of` of blood_lib/scripts/use.sh.
+    let of_mycelium = false
+    for l in ["mycelium", "mycelium_node", "edge_seal", "fast_relay", "supernode_net", "node_program"] { if workspace.contains("\"lib/$l\"") { of_mycelium = true } }
+    if of_mycelium { out.push("blood_code/blood_mycelium") }
     out
 }
 
 test "a Blood repository goes up after what it is built with" {
     assert beside("members: [\"server\", \"lib/mycelium_node\", \"lib/hero_link\"]", true) == ["blood_code/blood_oschema", "blood_code/blood_mycelium"].to_vec()
+    assert beside("\"lib/mycelium\", \"lib/edge_seal\"", false) == ["blood_code/blood_mycelium"].to_vec() && beside("\"lib/mycelium_other\"", false).is_empty()
     assert beside("members: [\"app\", \"lib/hero\"]", false) == ["blood_code/poraui"].to_vec() && beside("", false).is_empty()
 }
 
