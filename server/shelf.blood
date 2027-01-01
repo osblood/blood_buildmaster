@@ -1,0 +1,158 @@
+/// The shelf: the programs of the newest good build of each branch, and the tree of files that they are to the outside.
+namespace buildmaster
+
+/// One program of a branch, for one platform. `file`: its name in the folder of the build, which for Rust ends in the platform.
+pub struct Served { pub repo: str, pub branch: str, pub platform: str, pub name: str, pub sid: str, pub commit: str, pub made: i64, pub bytes: u64, pub packed: u64, pub sha: str, pub drop: str, pub file: str }
+
+/// What the branches have. `builds`: in any order. All programs of a branch and a platform are of one build, its newest good one.
+pub fn shelf(builds: Vec<buildmaster.build.Build>) -> Vec<Served> {
+    let good: Vec<buildmaster.build.Build> = [b.clone() for b in builds if b.state == .Done && b.level == .Build && for_builders(b) && channel_at(b.git_ref) < CHANNELS.len()]
+    good.sort_by() { a, b => (rpcbin.number_of(b.sid ?? "") ?? 0).cmp(rpcbin.number_of(a.sid ?? "") ?? 0) }
+    let has: Map<str, str> = Map.new()
+    let out: Vec<Served> = []
+    for b in good {
+        let sid = (b.sid ?? "").clone()
+        for f in b.files {
+            if f.sha256.is_empty() { continue }
+            let key = "${b.repo} ${b.git_ref} ${f.platform}"
+            if has.lookup(key) is .Some(first) && first != sid { continue }
+            let _ = has.insert(key, sid.clone())
+            out.push(Served {
+                repo: b.repo.clone(), branch: b.git_ref.clone(), platform: f.platform.clone(), name: plain_name(f), sid: sid.clone(), commit: b.commit.clone(),
+                made: if b.ended_at is .Some(t) { t.secs } else { 0 }, bytes: f.bytes, packed: f.packed_bytes ?? 0, sha: f.sha256.clone(), drop: (f.drop ?? "").clone(), file: f.name.clone(),
+            })
+        }
+    }
+    out.sort_by() { a, b => "${a.branch} ${a.name} ${a.platform} ${a.repo}".cmp("${b.branch} ${b.name} ${b.platform} ${b.repo}") }
+    out
+}
+
+/// The folder with the programs of all repositories together.
+pub const LATEST: str = "latest"
+
+/// Where the bytes of a file are.
+pub enum Leaf { Program(Served), Packed(Served), Text(str) }
+
+pub struct File { pub path: str, pub leaf: Leaf, pub made: i64 }
+
+pub fn File.size(f: File) -> u64 { match f.leaf { .Program(s) => s.bytes, .Packed(s) => s.packed, .Text(t) => t.len() } }
+/// The version of a file: it names the content.
+pub fn File.version(f: File) -> str { match f.leaf { .Program(s) => s.sha.clone(), .Packed(s) => "${s.sha}-zst", .Text(t) => std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(t)).to_vec()) } }
+
+/// All files, in order of their paths:
+///   <owner>/<repo>/<branch>/<platform>/<program>, and <program>.zst
+///   latest/<branch>/<platform>/<program>, of all repositories together, with SHA256SUMS and VERSIONS
+///   latest/install.sh
+/// Two repositories with a program of the same name: in `latest` it is that of the first in order of name, always the same.
+pub fn files_of_shelf(all: Vec<Served>, address: str) -> Vec<File> {
+    let out: Vec<File> = []
+    let sums: Map<str, (str, str, i64)> = Map.new()
+    let taken: Map<str, bool> = Map.new()
+    let newest: i64 = 0
+    for s in all {
+        for (folder, shared) in [("${s.repo}/${s.branch}/${s.platform}", false), ("$LATEST/${s.branch}/${s.platform}", true)] {
+            let path = "$folder/${s.name}"
+            if shared { if taken.contains(path) { continue }; let _ = taken.insert(path.clone(), true) }
+            out.push(File { path: path.clone(), leaf: .Program(s.clone()), made: s.made })
+            if s.packed > 0 { out.push(File { path: "$path.zst", leaf: .Packed(s.clone()), made: s.made }) }
+            let (sum, version, made) = sums.lookup(folder) ?? ("", "", 0)
+            let _ = sums.insert(folder.clone(), ("$sum${s.sha}  ${s.name}\n", "$version${s.name} ${s.repo} ${s.commit}\n", std.num.max(made, s.made)))
+        }
+        newest = std.num.max(newest, s.made)
+    }
+    for (folder, (sum, version, made)) in sums.entries() {
+        out.push(File { path: "$folder/SHA256SUMS", leaf: .Text(sum.clone()), made })
+        out.push(File { path: "$folder/VERSIONS", leaf: .Text(version.clone()), made })
+    }
+    if !address.is_empty() { out.push(File { path: "$LATEST/install.sh", leaf: .Text(INSTALL.replace("@ADDRESS@", address)), made: newest }) }
+    out.sort_by() { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// What is right in a folder: each name once, with its file, or none for a folder; and when something in it last changed.
+pub fn listed_in(files: Vec<File>, folder: str) -> Vec<(str, Option<File>, i64)> {
+    let start = if folder.is_empty() { "" } else { "$folder/" }
+    let at: Map<str, u64> = Map.new()
+    let out: Vec<(str, Option<File>, i64)> = []
+    for f in files {
+        if !f.path.starts_with(start) { continue }
+        let rest = f.path[start.len()..].clone()
+        let (name, file): (str, Option<File>) = match (try std.text.split_once(rest, "/")) { .Ok(two) => (two.before.clone(), .None), .Err(_) => (rest.clone(), .Some(f.clone())) }
+        if at.lookup(name) is .Some(i) { out[i].2 = std.num.max(out[i].2, f.made); continue }
+        let _ = at.insert(name.clone(), out.len())
+        out.push((name, file, f.made))
+    }
+    out.sort_by() { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Gets programs from `latest`. Needs nothing but curl.
+priv const INSTALL: str = r#"#!/bin/sh
+# Installs the newest programs, or brings them up to date:
+#   curl -fsSL @ADDRESS@/latest/install.sh | sh -s -- hnav hlab
+# --branch main|integration|development (development)   --to FOLDER (~/hero/bin)   no names: says what there is
+set -eu
+base=@ADDRESS@ branch=development to=${PATH_BIN:-$HOME/hero/bin} names=
+while [ $# -gt 0 ]; do case $1 in
+    --branch) branch=$2; shift 2 ;;
+    --to) to=$2; shift 2 ;;
+    -*) echo "unknown: $1" >&2; exit 2 ;;
+    *) names="$names $1"; shift ;;
+esac; done
+case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) platform=linux-x86_64 ;;
+    Linux-aarch64) platform=linux-arm64 ;;
+    Darwin-arm64) platform=macos-arm64 ;;
+    *) echo "there are no programs for $(uname -s) on $(uname -m)" >&2; exit 1 ;;
+esac
+from=$base/latest/$branch/$platform
+get() { curl -fsSL --retry 3 "$@"; }
+sum() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+sums=$(get "$from/SHA256SUMS") || { echo "nothing for $platform on $branch" >&2; exit 1; }
+if [ -z "$names" ]; then printf '%s\n' "$sums" | awk '{print $2}'; exit; fi
+mkdir -p "$to"
+for n in $names; do
+    tries=0
+    while :; do
+        want=$(printf '%s\n' "$sums" | awk -v n="$n" '$2 == n {print $1}')
+        [ -n "$want" ] || { echo "there is no $n for $platform on $branch" >&2; exit 1; }
+        if [ -f "$to/$n" ] && [ "$(sum "$to/$n")" = "$want" ]; then echo "$n: is the newest"; break; fi
+        new=$to/.$n.$$
+        get -o "$new" "$from/$n" && [ "$(sum "$new")" = "$want" ] && { chmod 755 "$new"; mv -f "$new" "$to/$n"; echo "$n: installed in $to"; break; }
+        rm -f "$new"; tries=$((tries + 1))
+        [ $tries -lt 3 ] || { echo "$n did not come whole" >&2; exit 1; }
+        # A new build may have come in between.
+        sleep 1; sums=$(get "$from/SHA256SUMS")
+    done
+done
+"#
+
+priv fn made(sid: str, repo: str, branch: str, names: Vec<str>) -> buildmaster.build.Build {
+    buildmaster.build.Build {
+        sid: .Some(sid.clone()), repo: repo.clone(), git_ref: branch.clone(), commit: sid.repeat(10), kind: .Blood, level: .Build, state: .Done,
+        files: [buildmaster.build.BuiltFile { name: n.clone(), platform: "linux-x86_64", bytes: 10, sha256: "$sid$n", packed_bytes: .Some(4) } for n in names],
+    }
+}
+
+priv fn names(files: Vec<File>, folder: str) -> Vec<str> { [i.0.clone() for i in listed_in(files, folder)] }
+
+test "a branch has the programs of its newest good build, and only of that one" {
+    let bad = made("0501", "a/x", "main", ["p"])
+    bad.state = .Failed
+    let tests = made("0601", "a/x", "main", [])
+    tests.level = .Test
+    let all = shelf([made("0201", "a/x", "main", ["p", "old"]), made("0401", "a/x", "main", ["p"]), made("0301", "a/x", "development", ["p"]), made("0701", "a/x", "mine", ["p"]), bad, tests])
+    assert all.len() == 2 && all[0].branch == "development" && all[1].sid == "0401" && all[1].name == "p"
+}
+
+test "the tree has each program by its repository, and all together in latest" {
+    let files = files_of_shelf(shelf([made("0201", "b/y", "main", ["p"]), made("0101", "a/x", "main", ["p", "q"])]), "http://x")
+    assert names(files, "") == ["a", "b", "latest"].to_vec() && names(files, "latest") == ["install.sh", "main"].to_vec()
+    assert names(files, "latest/main/linux-x86_64") == ["SHA256SUMS", "VERSIONS", "p", "p.zst", "q", "q.zst"].to_vec()
+    assert names(files, "a/x/main") == ["linux-x86_64"].to_vec() && names(files, "nothing").is_empty()
+    // The same name in two repositories: that of a/x, whichever is newer.
+    for f in files { if f.path == "latest/main/linux-x86_64/p" { assert f.version() == "0101p" } }
+    for f in files { if f.path == "latest/main/linux-x86_64/SHA256SUMS" { assert f.leaf is .Text(t) && t == "0101p  p\n0101q  q\n" } }
+}
+
+test "without an address there is no install.sh" { for f in files_of_shelf(shelf([made("0101", "a/x", "main", ["p"])]), "") { assert !f.path.ends_with("install.sh") } }

@@ -37,6 +37,27 @@ priv fn is_absent(f: rpcbin.Fault) -> bool { !buildmaster.is_down(f) && (f.code 
 /// What the drop pool says of a file that its index does not have.
 priv const NO_DROP: i64 = -32042
 
+/// Takes the files of a build out of their pool, for all Heroes. What another build has too stays.
+pub fn drops_out(build_sid: str) -> u32 needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = store.get<buildmaster.build.Build>(build_sid)?
+    if b.ended_at is .None { fail store.refused("it has not ended") }
+    // The same file can be of another build too: then it stays.
+    let others: Vec<str> = []
+    for x in store.all<buildmaster.build.Build>()? { if x.sid != b.sid { for f in x.files { if f.drop is .Some(d) { others.push(d.clone()) } } } }
+    let mine = [((f.pool ?? "").clone(), (f.drop ?? "").clone()) for f in b.files if !(f.drop ?? "").is_empty() && !others.contains(f.drop ?? "")]
+    if mine.is_empty() { return 0 }
+    let h = hero()
+    let gone = try { with_timeout(std.time.millis(6 * buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(h, "hero_router")?
+        defer { buildmaster.close_at(at) }
+        provide { router.DroppoolCalls.Remote(at) } { taken_out(mine)? }
+    } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
+    let x = b.clone()
+    x.files = [f.clone() for f in b.files if f.drop is .None || others.contains(f.drop ?? "")]
+    buildmaster.saved<buildmaster.build.Build>(x)?
+    gone
+}
+
 pub layer PoolApi.Live: PoolApi needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.sys.Clock, std.tasks.Tasks } {
     fn pool_state(pool: str) -> PoolState fails { rpcbin.Fault } {
         let h = hero()
@@ -79,23 +100,5 @@ pub layer PoolApi.Live: PoolApi needs { buildmaster.Home, sql.Db, store.Place, s
         } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
     }
 
-    fn pool_drop_remove(build_sid: str) -> u32 fails { rpcbin.Fault } {
-        let b = store.get<buildmaster.build.Build>(build_sid)?
-        if b.ended_at is .None { fail store.refused("it has not ended") }
-        // The same file can be of another build too: then it stays.
-        let others: Vec<str> = []
-        for x in store.all<buildmaster.build.Build>()? { if x.sid != b.sid { for f in x.files { if f.drop is .Some(d) { others.push(d.clone()) } } } }
-        let mine = [((f.pool ?? "").clone(), (f.drop ?? "").clone()) for f in b.files if !(f.drop ?? "").is_empty() && !others.contains(f.drop ?? "")]
-        if mine.is_empty() { return 0 }
-        let h = hero()
-        let gone = try { with_timeout(std.time.millis(6 * buildmaster.PATIENCE_MS)) {
-            let at = buildmaster.open_at(h, "hero_router")?
-            defer { buildmaster.close_at(at) }
-            provide { router.DroppoolCalls.Remote(at) } { taken_out(mine)? }
-        } } catch { std.tasks.Timeout => fail late(h), rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } }
-        let x = b.clone()
-        x.files = [f.clone() for f in b.files if f.drop is .None || others.contains(f.drop ?? "")]
-        buildmaster.saved<buildmaster.build.Build>(x)?
-        gone
-    }
+    fn pool_drop_remove(build_sid: str) -> u32 fails { rpcbin.Fault } { drops_out(build_sid)? }
 }

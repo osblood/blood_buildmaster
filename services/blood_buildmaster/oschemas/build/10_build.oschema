@@ -6,6 +6,7 @@ BuiltFile = {
   sha256:   str   # ""=not here, only in the drop pool
   drop?:    str   # 48-hex drop id in the pool of the builder
   pool?:    str
+  packed_bytes?: u64  # of the same file as zstd, which is kept too; ?=it is not
 }
 
 # Build [rootobject]
@@ -26,5 +27,6 @@ Build = {
   ended_at?:   otime
   error?:      str
   waits_for?:  str                   # queued: why
+  again?:      u32                   # so often its builder was restarted in the middle, and it was asked for again
   files:       [BuiltFile]
 }

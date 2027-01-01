@@ -5,7 +5,7 @@ namespace buildmaster
 pub struct Asked { pub words: Vec<str>, pub options: Map<str, str> }
 
 priv const WITH_VALUE: [str; 6] = ["--kind", "--path", "--platform", "--image", "--tag", "--branch"]
-priv const ALONE: [str; 4] = ["--test", "--force", "--wait", "--dry-run"]
+priv const ALONE: [str; 5] = ["--no-tests", "--test", "--force", "--wait", "--dry-run"]
 
 /// `.None`: an option that nobody knows, or one without its value.
 pub fn read_words(args: Vec<str>) -> Option<Asked> {
@@ -142,7 +142,7 @@ priv fn show_pool(p: buildmaster.pool.PoolState) needs { std.sys.Stdio } {
 
 /// The commands for groups, channels, locks and the pool. `.None`: no such command.
 priv fn more(a: Asked) -> Option<u8>
-    needs { buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Stdio } fails { rpcbin.Fault }
+    needs { buildmaster.releases.ReleasesApi, buildmaster.releases.ReleasesRows, buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Stdio } fails { rpcbin.Fault }
 {
     let w = a.words.clone()
     let tag: Option<str> = a.options.lookup("--tag")
@@ -223,6 +223,36 @@ priv fn more(a: Asked) -> Option<u8>
             for g in s.per_builder { show_group(g) }
             for g in s.per_repo { show_group(g) }
         },
+        ("watch", 1) | ("watch", 2) => {
+            if w.len() == 2 {
+                let row = buildmaster.releases.Watched { name: w[1].clone(), tests: true, enabled: true }
+                for x in buildmaster.releases.ReleasesRows.watched_list_full()? { if x.name == w[1] { row = x.clone() } }
+                row.enabled = true
+                row.looked_at = .None
+                row.tests = !a.options.contains("--no-tests")
+                row.branches = if a.options.lookup("--branch") is .Some(b) { [b.clone()] } else { [] }
+                let _ = buildmaster.releases.ReleasesRows.watched_set(row)?
+            }
+            for x in buildmaster.releases.ReleasesRows.watched_list_full()? {
+                let what = "${if x.branches.is_empty() { "all three branches" } else { std.text.join(x.branches, ", ") }}${if x.tests { ", with tests" } else { "" }}${if x.enabled { "" } else { ", switched off" }}"
+                command_line.say("${x.name}  $what${if x.problem is .Some(p) { "  ($p)" } else { "" }}")
+            }
+        },
+        ("unwatch", 2) => {
+            let gone = false
+            for x in buildmaster.releases.ReleasesRows.watched_list_full()? { if x.name == w[1] { gone = buildmaster.releases.ReleasesRows.watched_delete(x.sid ?? "")? } }
+            command_line.say(if gone { "no longer watched" } else { "it was not watched" })
+        },
+        ("branches", 1) | ("branches", 2) => for b in buildmaster.releases.ReleasesApi.branches_state()? {
+            if w.len() == 2 && b.repo != w[1] { continue }
+            let how = if b.kind.is_empty() { "nothing to build" } else { "build ${b.build_state ?? "-"}, tests ${b.test_state ?? "-"}, to download ${if b.served == b.commit { "the same" } else if b.served.is_empty() { "nothing" } else { b.served[0..8].clone() }}" }
+            command_line.say("${b.repo}  ${b.branch}  ${b.commit[0..8]}  $how")
+        },
+        ("programs", 1) | ("programs", 2) => {
+            let all = buildmaster.releases.ReleasesApi.programs_list(if w.len() == 2 { w[1].clone() } else { "" })?
+            for p in all.programs { command_line.say("${p.name}  ${p.branch}  ${p.platform}  ${p.commit[0..8]}  ${p.bytes / 1_048_576} MB  ${p.repo}${if p.newest { "" } else { "  (the branch is further)" }}${if p.private { "  (not public)" } else { "" }}") }
+            if !all.address.is_empty() { command_line.say("curl -fsSL ${all.address}/${buildmaster.LATEST}/install.sh | sh -s -- NAME") }
+        },
         ("pool", 1) | ("pool", 2) => show_pool(buildmaster.pool.PoolApi.pool_state(if w.len() == 2 { w[1].clone() } else { "hero_builds" })?),
         ("pool-member", 4) => {
             let can = w[2].split(",")
@@ -238,7 +268,7 @@ priv fn more(a: Asked) -> Option<u8>
 
 /// `.None`: no such command.
 priv fn own(args: Vec<str>) -> Option<u8>
-    needs { buildmaster.build.BuildApi, buildmaster.build.BuildRows, buildmaster.builders.BuildersApi, buildmaster.builders.BuildersRows, buildmaster.trial.TrialApi, buildmaster.trial.TrialRows,
+    needs { buildmaster.releases.ReleasesApi, buildmaster.releases.ReleasesRows, buildmaster.build.BuildApi, buildmaster.build.BuildRows, buildmaster.builders.BuildersApi, buildmaster.builders.BuildersRows, buildmaster.trial.TrialApi, buildmaster.trial.TrialRows,
         buildmaster.tags.TagsApi, buildmaster.tags.TagsRows, buildmaster.promotion.PromotionApi, buildmaster.promotion.PromotionRows, buildmaster.locks.LocksApi, buildmaster.locks.LocksRows, buildmaster.pool.PoolApi, buildmaster.stats.StatsApi, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault }
 {
     let .Some(a) = read_words(args) else { return .None }
@@ -297,6 +327,7 @@ pub fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, 
             buildmaster.builders.BuildersApi.Remote(peer), buildmaster.trial.TrialRows.Remote(peer), buildmaster.trial.TrialApi.Remote(peer),
             buildmaster.tags.TagsRows.Remote(peer), buildmaster.tags.TagsApi.Remote(peer), buildmaster.promotion.PromotionRows.Remote(peer), buildmaster.promotion.PromotionApi.Remote(peer),
             buildmaster.locks.LocksRows.Remote(peer), buildmaster.locks.LocksApi.Remote(peer), buildmaster.pool.PoolApi.Remote(peer), buildmaster.stats.StatsApi.Remote(peer),
+            buildmaster.releases.ReleasesRows.Remote(peer), buildmaster.releases.ReleasesApi.Remote(peer),
         } { own(args)? }
         code ?? command_line.wrong_command(NAME)
     } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }

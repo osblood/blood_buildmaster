@@ -1,0 +1,89 @@
+/// The worker that throws old builds away, and brings back what is to be downloaded and is not on this disk.
+namespace buildmaster
+
+/// A build is kept so long after it ended.
+pub const KEEP_DAYS: i64 = 7
+/// So many of the same repository, branch, kind and level are kept also when they are older: good ones, and bad ones.
+priv const KEPT: u64 = 2
+/// What the pool will not let go of is asked for no longer than this.
+priv const GIVE_UP_DAYS: i64 = 30
+priv const DAY_S: i64 = 86_400
+priv const EVERY_S: i64 = 3600
+
+/// The builds that may go. Never what is there to download, and never of the newest commit of a branch.
+pub fn too_old(builds: Vec<buildmaster.build.Build>, heads: Vec<buildmaster.releases.Head>, t: i64) -> Vec<buildmaster.build.Build> {
+    let served: Vec<str> = []
+    for s in shelf(builds) { if !served.contains(s.sid) { served.push(s.sid.clone()) } }
+    let sorted = builds.clone()
+    sorted.sort_by() { a, b => (rpcbin.number_of(b.sid ?? "") ?? 0).cmp(rpcbin.number_of(a.sid ?? "") ?? 0) }
+    let seen: Map<str, u64> = Map.new()
+    let out: Vec<buildmaster.build.Build> = []
+    for b in sorted {
+        let .Some(ended) = b.ended_at else { continue }
+        let key = "${b.repo} ${b.git_ref} ${b.path} ${store.word(b.kind)} ${store.word(b.level)} ${b.state == .Done}"
+        let n = (seen.lookup(key) ?? 0) + 1
+        let _ = seen.insert(key, n)
+        if t - ended.secs < KEEP_DAYS * DAY_S || n <= KEPT || served.contains(b.sid ?? "") { continue }
+        let newest = false
+        for h in heads { if h.repo == b.repo && h.branch == b.git_ref && h.commit == b.commit { newest = true } }
+        if !newest { out.push(b.clone()) }
+    }
+    out
+}
+
+priv fn throw_away() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let t = now().secs
+    for b in too_old(store.all<buildmaster.build.Build>()?, store.all<buildmaster.releases.Head>()?, t) {
+        let sid = (b.sid ?? "").clone()
+        // First the pool: without the row nobody knows any more that its files are there.
+        let kept: Option<rpcbin.Fault> = (try buildmaster.pool.drops_out(sid)).err()
+        if kept is .Some(f) {
+            std.sys.Stdio.eprintln("the files of build $sid stay in the pool: ${f.text}")
+            if b.ended_at is .Some(e) && t - e.secs < GIVE_UP_DAYS * DAY_S { continue }
+        }
+        gone(sid)?
+    }
+}
+
+/// The files to download that are not on this disk any more come from the pool again.
+priv fn bring_back() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let done: Vec<str> = []
+    for s in shelf(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?) {
+        if s.drop.is_empty() || done.contains(s.sid) { continue }
+        let p = Home.places()
+        // Without the packed one: from before that was kept.
+        if exists("${p.files_of(s.sid)}/${s.file}") && s.packed > 0 && exists("${p.packed_of(s.sid)}/${s.file}.zst") { continue }
+        if exists("${p.files_of(s.sid)}/${s.file}") && s.packed == 0 && exists(p.packed_of(s.sid)) { continue }
+        done.push(s.sid.clone())
+        let .Some(b) = store.find<buildmaster.build.Build>(s.sid)? else { continue }
+        match (try brought(b, b.files)) {
+            .Ok(files) => { let x = b.clone(); x.files = files.clone(); saved<buildmaster.build.Build>(x)? },
+            .Err(f) => std.sys.Stdio.eprintln("${s.name} of build ${s.sid} does not come from the pool: ${f.text}"),
+        }
+    }
+}
+
+/// The worker, until it is told to stop.
+pub fn clean() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+    let last: i64 = 0
+    while (try std.tasks.sleep(std.time.millis(5000))) is .Ok(_) {
+        if now().secs - last < EVERY_S { continue }
+        last = now().secs
+        try { throw_away()?; bring_back()? } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("cleaning: $text") }
+    }
+}
+
+priv fn ended(n: i64, commit: str, day: i64) -> buildmaster.build.Build {
+    buildmaster.build.Build {
+        sid: .Some(rpcbin.sid_of(n.to_u64())), repo: "a/x", git_ref: "main", commit: commit.clone(), kind: .Blood, level: .Build, state: .Done, ended_at: .Some(rpcbin.Time { secs: day * DAY_S }),
+        files: [buildmaster.build.BuiltFile { name: "p", platform: "linux-x86_64", sha256: "1" }],
+    }
+}
+
+test "old builds go, and not what is served, the newest commit or the last two" {
+    let all: Vec<buildmaster.build.Build> = [ended(1, "a", 1), ended(2, "b", 2), ended(3, "c", 3), ended(4, "d", 4), ended(5, "e", 5)]
+    let head = buildmaster.releases.Head { repo: "a/x", branch: "main", commit: "b", kind: "blood", private: false, seen_at: rpcbin.Time { secs: 0 } }
+    let names: Vec<str> = [b.commit.clone() for b in too_old(all, [head], 100 * DAY_S)]
+    assert names == ["c", "a"].to_vec()
+    assert too_old(all, [], 8 * DAY_S).len() == 1 && too_old(all, [], 5 * DAY_S).is_empty()
+}

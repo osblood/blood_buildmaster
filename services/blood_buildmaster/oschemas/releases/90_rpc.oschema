@@ -1,0 +1,8 @@
+service ReleasesApi {
+  version:     "0.1.0"
+  description: "Builds each new commit of the repositories that are watched, and says which programs each branch has."
+
+  branches_state()          -> [Branch]   @readonly  # all that are watched
+  programs_list(branch: str) -> Programs   @readonly  # ""=all branches
+  watch_now()               -> bool                  # admin; looks at the Forge at once, and not within the minute
+}

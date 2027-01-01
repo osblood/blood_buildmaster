@@ -26,7 +26,7 @@ hnav root:blood_buildmaster/builds
 hnav --app /path/to/blood_buildmaster/services/blood_buildmaster/happs/builds
 ```
 
-The window opens on the **Builds** tab, with a five-tab switcher across the top: **Builds**, **Promotions**, **Lock files**, **Builders**, and **Numbers**. The list refreshes automatically every 5 seconds while you stay on the tab.
+The window opens on the **Builds** tab, with seven tabs across the top: **Builds**, **Repositories** (each branch, its newest commit and how that went), **Downloads**, **Promotions**, **Lock files**, **Builders**, and **Numbers**. The list refreshes automatically every 5 seconds while you stay on the tab.
 
 ## Step 2: Trigger Your First Build
 

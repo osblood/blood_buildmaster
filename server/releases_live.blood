@@ -1,0 +1,63 @@
+/// The methods of `releases`: what the branches have now.
+namespace buildmaster.releases
+
+/// The repositories that the Forge shows to everybody, as of the last look.
+pub fn public_repos() -> Vec<str> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let out: Vec<str> = []
+    for h in store.all<Head>()? { if !h.private && !out.contains(h.repo) { out.push(h.repo.clone()) } }
+    out
+}
+
+/// The newest build of this commit for a branch.
+priv fn build_of(builds: Vec<buildmaster.build.Build>, h: Head, level: buildmaster.build.BuildLevel) -> Option<buildmaster.build.Build> {
+    let best: Option<buildmaster.build.Build> = .None
+    for b in builds {
+        if b.repo != h.repo || b.git_ref != h.branch || b.level != level || b.commit != h.commit || b.kind == .Book { continue }
+        if best is .None || (best is .Some(x) && buildmaster.older(x.sid ?? "", b.sid ?? "")) { best = .Some(b.clone()) }
+    }
+    best
+}
+
+pub layer ReleasesApi.Live: ReleasesApi needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock } {
+    fn branches_state() -> std.Vec<Branch> fails { rpcbin.Fault } {
+        let builds = store.all<buildmaster.build.Build>()?
+        let served = buildmaster.shelf(builds)
+        let out: Vec<Branch> = []
+        for h in store.all<Head>()? {
+            let x = Branch { repo: h.repo.clone(), branch: h.branch.clone(), kind: h.kind.clone(), private: h.private, commit: h.commit.clone(), seen_at: h.seen_at }
+            if build_of(builds, h, .Build) is .Some(b) { x.build_sid = b.sid.clone(); x.build_state = .Some(store.word(b.state)) }
+            if build_of(builds, h, .Test) is .Some(b) { x.test_sid = b.sid.clone(); x.test_state = .Some(store.word(b.state)) }
+            for s in served { if s.repo == h.repo && s.branch == h.branch { x.served = s.commit.clone(); x.served_sid = .Some(s.sid.clone()) } }
+            out.push(x)
+        }
+        out.sort_by() { a, b => "${a.repo} ${a.branch}".cmp("${b.repo} ${b.branch}") }
+        out
+    }
+
+    fn programs_list(branch: str) -> Programs fails { rpcbin.Fault } {
+        let heads: Map<str, str> = Map.new()
+        for h in store.all<Head>()? { let _ = heads.insert("${h.repo} ${h.branch}", h.commit.clone()) }
+        let open = public_repos()?
+        Programs {
+            address: buildmaster.Home.places().address,
+            programs: [Program {
+                name: s.name.clone(), repo: s.repo.clone(), branch: s.branch.clone(), platform: s.platform.clone(), commit: s.commit.clone(), build_sid: s.sid.clone(),
+                made_at: rpcbin.Time { secs: s.made }, bytes: s.bytes, packed_bytes: s.packed, sha256: s.sha.clone(), private: !open.contains(s.repo),
+                newest: (heads.lookup("${s.repo} ${s.branch}") ?? s.commit) == s.commit,
+            } for s in buildmaster.shelf(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?) if branch.is_empty() || s.branch == branch],
+        }
+    }
+
+    fn watch_now() -> bool fails { rpcbin.Fault } {
+        let any = false
+        for w in store.all<Watched>()? {
+            if !w.enabled { continue }
+            // The worker looks where nobody looked yet.
+            let x = w.clone()
+            x.looked_at = .None
+            let _ = store.set<Watched>(x)?
+            any = true
+        }
+        any
+    }
+}

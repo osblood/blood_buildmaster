@@ -1,0 +1,60 @@
+# blood_buildmaster.releases — what is built by itself, and the newest programs of each branch
+
+# Watched [rootobject]
+# Each new commit on these branches is built. The Forge is asked every minute.
+Watched = {
+  name:       str @nonblank @index @unique  # an account of the Forge, or one owner/name
+  branches:   [str]                         # []=development, integration and main
+  tests:      bool = true                   # run its tests too
+  enabled:    bool = true
+  looked_at?: otime
+  problem?:   str                           # why the last look failed
+}
+
+# Head [rootobject]
+# The newest commit of a branch, as of the last look. Written by the service only.
+Head = {
+  repo:    str @nonblank @index
+  branch:  str @nonblank @index
+  commit:  str        # 40-hex
+  kind:    str        # blood | rust; ""=nothing says how to build it
+  private: bool       # of the repository
+  seen_at: otime
+}
+
+# A branch: its newest commit, and how the builds of that went
+Branch = {
+  repo:         str
+  branch:       str
+  kind:         str
+  private:      bool
+  commit:       str
+  seen_at:      otime
+  build_sid?:   str    # of this commit
+  build_state?: str    # queued | running | done | failed | cancelled
+  test_sid?:    str
+  test_state?:  str
+  served:       str    # commit of the programs to download now; ""=none
+  served_sid?:  str
+}
+
+# A program to download
+Program = {
+  name:         str
+  repo:         str
+  branch:       str
+  platform:     str
+  commit:       str
+  build_sid:    str
+  made_at:      otime
+  bytes:        u64
+  packed_bytes: u64    # of <name>.zst; 0=there is none
+  sha256:       str
+  private:      bool   # not there for strangers
+  newest:       bool   # false=the branch has a newer commit
+}
+
+Programs = {
+  address:  str        # where the files are, without a / at the end; ""=no public address
+  programs: [Program]
+}

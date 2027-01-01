@@ -1,0 +1,189 @@
+/// The worker that asks the Forge for new commits, and has each of them built and tested.
+namespace buildmaster.releases
+
+/// What the Forge says. It says more: only this is read.
+@derive(std.Json)
+priv struct ForgeRepo { priv full_name: str = "", priv private: bool = false, priv archived: bool = false, priv empty: bool = false, priv updated_at: str = "" }
+@derive(std.Json)
+priv struct ForgeCommit { priv id: str = "" }
+@derive(std.Json)
+priv struct ForgeBranch { priv name: str = "", priv commit: ForgeCommit = ForgeCommit {} }
+@derive(std.Json)
+priv struct ForgeFile { priv name: str = "" }
+
+/// `asked_by` of the builds that we ask for ourselves.
+pub const WATCH: str = "watch"
+priv const EVERY_S: i64 = 60
+/// So often the branches of all repositories are read, also when the Forge says that nothing changed.
+priv const ALL_EVERY_S: i64 = 900
+priv const PAGE: u64 = 50
+
+/// What a page of the Forge says; "" when there is none. The token is on no command line.
+priv fn ask(path: str) -> str needs { buildmaster.Home, std.sys.Process } fails { buildmaster.Stopped } {
+    let said = buildmaster.said("/", ["sh", "-c", r#"PATH="$PATH:$1/.local/bin:$1/hero/bin"; t=$(lab secrets get FORGE_TOKEN) || t=
+{ [ -z "$t" ] || printf 'header = "Authorization: token %s"\n' "$t"; } | curl -sS -m 30 --retry 2 -K - -w '\n%{http_code}' "https://forge.ourworld.tf/api/v1/$2" 2>&1"#, "sh", buildmaster.Home.places().home, path.clone()])
+    let lines = said.split("\n")
+    let code = lines[lines.len() - 1].trim().clone()
+    if code == "404" { return "" }
+    if code != "200" { fail buildmaster.Stopped { text: "the Forge says ${if code.is_empty() || code == "000" { "nothing" } else { code }} to $path" } }
+    said[0..said.len() - lines[lines.len() - 1].len()].trim().clone()
+}
+
+priv fn strange(path: str) -> buildmaster.Stopped { buildmaster.Stopped { text: "the Forge answers something else to $path" } }
+
+priv fn repos_of(name: str) -> Vec<ForgeRepo> needs { buildmaster.Home, std.sys.Process } fails { buildmaster.Stopped } {
+    if name.contains("/") {
+        let text = ask("repos/$name")?
+        if text.is_empty() { fail buildmaster.Stopped { text: "the Forge has no repository $name that we may read" } }
+        return [std.json.decode<ForgeRepo>(text) catch { _ => fail strange("repos/$name") }]
+    }
+    let kind = "orgs"
+    let out: Vec<ForgeRepo> = []
+    let n: u64 = 1
+    loop {
+        let path = "$kind/$name/repos?limit=$PAGE&page=$n"
+        let text = ask(path)?
+        if text.is_empty() && kind == "orgs" && n == 1 { kind = "users"; continue }
+        if text.is_empty() { fail buildmaster.Stopped { text: "the Forge has no account $name" } }
+        let some = std.json.decode<Vec<ForgeRepo>>(text) catch { _ => fail strange(path) }
+        for r in some { out.push(r.clone()) }
+        if some.len() < PAGE { return out }
+        n += 1
+    }
+    out
+}
+
+/// The newest commit of each branch in `wanted` that is there.
+priv fn heads_of(repo: str, wanted: Vec<str>) -> Vec<(str, str)> needs { buildmaster.Home, std.sys.Process } fails { buildmaster.Stopped } {
+    let out: Vec<(str, str)> = []
+    let n: u64 = 1
+    loop {
+        let path = "repos/$repo/branches?limit=$PAGE&page=$n"
+        let text = ask(path)?
+        if text.is_empty() { return out }
+        let some = std.json.decode<Vec<ForgeBranch>>(text) catch { _ => fail strange(path) }
+        for b in some { if wanted.contains(b.name) && buildmaster.is_commit(b.commit.id) { out.push((b.name.clone(), b.commit.id.clone())) } }
+        if some.len() < PAGE || out.len() == wanted.len() { return out }
+        n += 1
+    }
+    out
+}
+
+/// What a commit is, by the files at its top, and "" when nothing says how to build it.
+priv fn kind_by(names: Vec<str>) -> str {
+    if names.contains("workspace.blood") || names.contains("package.blood") { "blood" } else if names.contains("Cargo.toml") { "rust" } else { "" }
+}
+
+priv fn kind_at(repo: str, commit: str) -> str needs { buildmaster.Home, std.sys.Process } fails { buildmaster.Stopped } {
+    let path = "repos/$repo/contents?ref=$commit"
+    let text = ask(path)?
+    if text.is_empty() { return "" }
+    kind_by([f.name.clone() for f in std.json.decode<Vec<ForgeFile>>(text) catch { _ => fail strange(path) }])
+}
+
+/// Asks for a build of this commit, unless there was one. An older one that still waits is not needed any more.
+priv fn want(h: Head, level: buildmaster.build.BuildLevel) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+    let waiting: Vec<buildmaster.build.Build> = []
+    for b in store.having<buildmaster.build.Build>([store.word_cell("repo", h.repo)])? {
+        if b.git_ref != h.branch || b.level != level || b.kind == .Book { continue }
+        if b.commit == h.commit && b.state != .Cancelled { return }
+        if b.state == .Queued && b.asked_by == WATCH { waiting.push(b.clone()) }
+    }
+    for b in waiting {
+        let x = b.clone()
+        x.state = .Cancelled
+        x.error = .Some("a newer commit came: ${h.commit[0..8]}")
+        x.ended_at = .Some(buildmaster.now())
+        let _ = buildmaster.moved(x)?
+    }
+    buildmaster.saved<buildmaster.build.Build>(buildmaster.build.Build {
+        repo: h.repo.clone(), git_ref: h.branch.clone(), commit: h.commit.clone(), kind: if h.kind == "rust" { .Rust } else { .Blood }, level, state: .Queued, asked_by: WATCH.clone(),
+    })?
+}
+
+/// One repository: its branches, and a build for each new commit.
+priv fn repo(w: Watched, r: ForgeRepo) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Process } fails { buildmaster.Stopped, rpcbin.Fault } {
+    let wanted = if w.branches.is_empty() { [c.clone() for c in buildmaster.CHANNELS] } else { w.branches.clone() }
+    let found = heads_of(r.full_name, wanted)?
+    let known = store.having<Head>([store.word_cell("repo", r.full_name)])?
+    for h in known {
+        let there = false
+        for (b, _) in found { if b == h.branch { there = true } }
+        if !there { let _ = gone_head(h)? }
+    }
+    for (branch, commit) in found {
+        let h = Head { repo: r.full_name.clone(), branch: branch.clone(), commit: "", kind: "", private: r.private, seen_at: buildmaster.now() }
+        for k in known { if k.branch == branch { h = k.clone() } }
+        if h.commit == commit && h.private == r.private { continue }
+        if h.commit != commit { h.kind = kind_at(r.full_name, commit)?; h.commit = commit.clone(); h.seen_at = buildmaster.now() }
+        h.private = r.private
+        // First the builds: after a stop in between, the next look asks again, and finds them.
+        if !h.kind.is_empty() { want(h, .Build)?; if w.tests { want(h, .Test)? } }
+        buildmaster.saved<Head>(h)?
+    }
+}
+
+priv fn gone_head(h: Head) -> bool needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    try { sql.tx_write() { tx => provide { sql.InTx(tx.id()) } { store.delete<Head>(h.sid ?? "")? } }? } catch {
+        rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data },
+        e => fail store.broken(e),
+    }
+}
+
+/// Looks at one repository; "" when all went well.
+priv fn why_not(w: Watched, r: ForgeRepo) -> str needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Process } {
+    try { repo(w, r)?; "" } catch { buildmaster.Stopped { text } => text.clone(), rpcbin.Fault { text, .. } => text.clone() }
+}
+
+/// What the worker remembers of a look: when a repository last changed.
+priv struct Memory { priv changed: Map<str, str>, priv all_at: Map<str, i64> }
+
+priv fn look(w: Watched, mut m: Memory) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Process } fails { rpcbin.Fault } {
+    let t = buildmaster.now()
+    let all = t.secs - (m.all_at.lookup(w.name) ?? 0) >= ALL_EVERY_S
+    let bad: Vec<str> = []
+    try {
+        for r in repos_of(w.name)? {
+            let key = "${w.name} ${r.full_name}"
+            let mark = "${r.updated_at} ${r.private}"
+            if r.archived || r.empty || (!all && m.changed.lookup(key) == .Some(mark.clone())) { continue }
+            // One that cannot be read does not keep the others waiting.
+            let trouble = why_not(w, r)
+            if trouble.is_empty() { let _ = m.changed.insert(key, mark) } else { bad.push("${r.full_name}: $trouble") }
+        }
+        if all { let _ = m.all_at.insert(w.name.clone(), t.secs) }
+    } catch { buildmaster.Stopped { text } => bad.push(text.clone()) }
+    // The row as it is now: somebody may have changed it meanwhile.
+    let .Some(x) = store.find<Watched>(w.sid ?? "")? else { return }
+    x.looked_at = .Some(t)
+    x.problem = if bad.is_empty() { .None } else { .Some(std.text.join(bad, "; ")) }
+    buildmaster.saved<Watched>(x)?
+}
+
+/// Heads of what nobody watches any more.
+priv fn forget() needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let names: Vec<str> = [w.name.clone() for w in store.all<Watched>()? if w.enabled]
+    for h in store.all<Head>()? { if !names.contains(h.repo) && !names.contains(h.repo.split("/")[0]) { let _ = gone_head(h)? } }
+}
+
+/// The worker, until it is told to stop.
+pub fn watch() needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let m = Memory { changed: Map.new(), all_at: Map.new() }
+    while (try std.tasks.sleep(std.time.millis(2000))) is .Ok(_) {
+        try {
+            forget()?
+            for w in store.all<Watched>()? {
+                if !w.enabled || (w.looked_at is .Some(at) && buildmaster.now().secs - at.secs < EVERY_S) { continue }
+                // Asked for by hand, or never looked: then everything.
+                if w.looked_at is .None { let _ = m.all_at.remove(w.name) }
+                look(w, mut m)?
+            }
+        } catch { rpcbin.Fault { text, .. } => std.sys.Stdio.eprintln("watching the Forge: $text") }
+    }
+}
+
+test "the files at the top say what a repository is" {
+    assert kind_by(["Makefile", "workspace.blood", "Cargo.toml"]) == "blood" && kind_by(["Cargo.toml"]) == "rust" && kind_by(["README.md"]) == ""
+}
+
+test "an account or one repository can be watched" { assert is_watchable("blood_code") && is_watchable("a/b") && !is_watchable("a/b/c") && !is_watchable("") && !is_watchable("a b") }

@@ -4,7 +4,7 @@ Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`, the app 
 
 ## Service Domains
 
-The service is structured into eight clean OSchema domains backed by SQLite (`$PATH_VAR/blood_buildmaster/blood_buildmaster.sqlite`) and coordinated over `hero_router`:
+The service is structured into ten OSchema domains backed by SQLite (`$PATH_VAR/blood_buildmaster/blood_buildmaster.sqlite`) and coordinated over `hero_router`:
 
 ```mindmap
 # blood_buildmaster
@@ -17,6 +17,12 @@ The service is structured into eight clean OSchema domains backed by SQLite (`$P
     - Live capacity probes
   - trial
     - Disposable SAL container runs
+- Releases
+  - releases
+    - Watched accounts and branches
+    - Newest programs
+  - vfs
+    - Downloads for the proxy
 - Release Automation
   - tags
     - Repository groups
@@ -43,30 +49,32 @@ The chart below compares the API surface of each domain across its custom RPC me
 ```chart
 type  = "bar"
 title = "Blood Buildmaster RPC Methods and Root Objects per Domain"
-x     = ["build", "builders", "tags", "promotion", "locks", "pool", "trial", "stats"]
+x     = ["build", "builders", "tags", "promotion", "locks", "pool", "trial", "stats", "releases", "vfs"]
 
 [[series]]
 name = "RPC Methods"
-data = [8, 2, 3, 4, 2, 4, 1, 1]
+data = [8, 2, 3, 4, 2, 4, 1, 1, 3, 20]
 
 [[series]]
 name = "Root Objects"
-data = [1, 1, 1, 1, 1, 0, 1, 1]
+data = [1, 1, 1, 1, 1, 0, 1, 1, 2, 0]
 ```
 
 ## Runtime Workers and Concurrency
 
-When `hbuildmaster --server` starts, it recovers any interrupted state, prunes statistics older than 90 days, and launches six cooperative background tasks alongside the `rpc_bin.sock` listener:
+When `hbuildmaster --server` starts, it recovers any interrupted state, prunes statistics older than 90 days, and launches eight cooperative background tasks alongside the `rpc_bin.sock` listener:
 
 <!-- mdbooklet:avoid-break-start -->
 | Worker Task | Responsibility | Concurrency |
 |---|---|---|
-| `rpcbin` listener | Serves all 8 domains on `$PATH_SOCKETS/local/blood_buildmaster/rpc_bin.sock` | Concurrent sessions; write RPCs run inside SQLite write transactions |
+| `rpcbin` listener | Serves all 10 domains on `$PATH_SOCKETS/local/blood_buildmaster/rpc_bin.sock` | Concurrent sessions; write RPCs run inside SQLite write transactions |
 | `disk` (`store.keep_on_disk`) | Persists SQLite store state cleanly to disk | Single background writer |
 | `here` (`work_here(false)`) | Classifies `--kind auto` repositories by inspecting root files | 1 job at a time |
 | `books` (`work_here(true)`) | Runs `hdocs check` / `hdocs build` for documentation books | 1 book at a time |
 | `far` (`follow`) | Places Blood and Rust jobs on the builder with the most free slots, tails remote logs, and downloads finished artifacts from the drop pool | Tracks all active remote jobs concurrently |
 | `trials` (`trial.work`) | Executes `try` scripts in disposable `hero_system_sal` containers | Sequential per trial queue |
+| `watching` (`releases.watch`) | Asks the Forge every minute for new commits, and asks for their builds | 1 repository at a time |
+| `cleaning` (`clean`) | Every hour: throws old builds away, here and in the pool, and brings lost files back | 1 at a time |
 | `moves` (`move_things`) | Runs promotions, lock updates, and periodic scheduled lock checks | 1 move at a time (shared clean git copies) |
 <!-- mdbooklet:avoid-break-end -->
 
@@ -80,6 +88,7 @@ All mutable state lives under `$PATH_VAR/blood_buildmaster` (default `~/hero/var
 | `blood_buildmaster.sqlite` | SQLite database holding all OSIS rows (`Build`, `Builder`, `RepoTags`, `Promotion`, `LockRun`, `Trial`, `BuildStat`) |
 | `builds/<sid>/log` | Append-only UTF-8 build, promotion, or lock-run log (read in up to 256 KiB chunks) |
 | `builds/<sid>/files/` | Downloaded build artifacts (`book.pdf`, `book.html`, compiled binaries), served in up to 512 KiB chunks |
+| `builds/<sid>/packed/` | The same programs as zstd, `<name>.zst` |
 | `copies/<owner>__<repo>/` | Clean git clones used by promotions and lock runs |
 | `keys/push` & `keys/push.pub` | Auto-generated Ed25519 SSH key pair used to sign promotion and lock-update commits |
 | `work/{books,programs}/` | Ephemeral build checkouts (or `~/hero/build/blood_buildmaster/` when containerized via `BLOOD_BUILDMASTER_BUILD_IMAGE`) |
