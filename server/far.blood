@@ -189,21 +189,26 @@ priv fn from_builder(b: buildmaster.builders.Builder, pool: str, drop: str, to: 
     fetched(b, drop, to)?
     let sum = std.enc.hex_str(std.hash.blake3(std.sys.Fs.read(to)?))
     if !sum.starts_with(drop) || drop.len() != 48 { fail rpcbin.Fault { status: 1, code: -32603, text: "$drop came broken from ${b.name}" } }
-    try {
-        // The pool takes the file that it gets away.
-        let copy = "$to.pool"
-        std.sys.Fs.write_atomic(copy, std.sys.Fs.read(to)?)?
-        let at = open_at(LOCAL, "hero_router")?
-        defer { close_at(at) }
-        provide { router.DroppoolCalls.Remote(at) } {
-            let d = router.DroppoolCalls.drop_add_file(copy)?
-            let _ = router.DroppoolCalls.drop_write(router.DropWrite { pool: pool.clone(), hash: d.hash.clone(), wait: false })?
-        }
-        pool.clone()
-    } catch {
-        // It can be downloaded from here all the same.
-        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("$drop of ${b.name} is not in the pool $pool: $text"); std.sys.Fs.remove("$to.pool") ?? (); OF_BUILDER.clone() },
+    in_own_pool(to, drop) catch {
+        // It can be downloaded from here all the same, and [[share_rest]] tries again.
+        rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln("$drop of ${b.name} is not in the pool $pool yet: $text"); return OF_BUILDER.clone() },
         std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+    pool.clone()
+}
+
+/// Puts a copy of a file in our own pool.
+pub fn in_own_pool(file: str, drop: str) needs { Home, std.sys.Net, std.sys.Fs } fails { rpcbin.Fault, std.sys.IoError } {
+    // The pool takes the file that it gets away.
+    let copy = "$file.pool"
+    std.sys.Fs.write_atomic(copy, std.sys.Fs.read(file)?)?
+    defer { std.sys.Fs.remove(copy) ?? () }
+    let at = open_at(LOCAL, "hero_router")?
+    defer { close_at(at) }
+    provide { router.DroppoolCalls.Remote(at) } {
+        let d = router.DroppoolCalls.drop_add_file(copy)?
+        if d.hash != drop { fail rpcbin.Fault { status: 1, code: -32603, text: "$file is ${d.hash}, and not $drop" } }
+        let _ = router.DroppoolCalls.drop_write(router.DropWrite { pool: Home.places().own_pool, hash: d.hash.clone(), wait: false })?
     }
 }
 
@@ -258,7 +263,7 @@ pub fn brought(b: buildmaster.build.Build, files: Vec<buildmaster.build.BuiltFil
             let to = "$folder/${x.name}"
             let places: Vec<str> = if f.pool is .Some(own) && !pools.contains(own) { [own.clone()] } else { [] }
             for pool in pools { places.push(pool.clone()) }
-            x.pool = .Some(if by is .Some(m) && places[0] == OF_BUILDER { from_builder(m, Home.places().far_pool, drop, "$to.part")? } else { from_pools([p.clone() for p in places if p != OF_BUILDER], drop, "$to.part")? })
+            x.pool = .Some(if by is .Some(m) && places[0] == OF_BUILDER { from_builder(m, Home.places().own_pool, drop, "$to.part")? } else { from_pools([p.clone() for p in places if p != OF_BUILDER], drop, "$to.part")? })
             // A program is packed there; a bundle is not.
             let ended = said("/", ["sh", "-c", "case $$(head -c4 \"$$1\" | od -An -tx1 | tr -d ' ') in 28b52ffd) zstd -dqf -o \"$$2\" -- \"$$1\" && mv -f -- \"$$1\" \"$$3\" ;; *) mv -f -- \"$$1\" \"$$2\" ;; esac && chmod 755 \"$$2\" && echo ok", "sh", "$to.part", to.clone(), "$packed/${x.name}.zst"])
             let sum = said(folder, ["sha256sum", "--", x.name.clone()])

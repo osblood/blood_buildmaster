@@ -38,13 +38,26 @@ priv fn one(mut p: Promotion, job: buildmaster.Job, who: buildmaster.Pusher)
     needs { buildmaster.Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { buildmaster.Stopped, rpcbin.Fault }
 {
     let deps: Map<str, Vec<str>> = Map.new()
-    for r in p.repos {
+    // What a repository builds on goes along when it lacks the branch: then that is made, and nobody has to do it first.
+    let at: u64 = 0
+    while at < p.repos.len() {
+        let r = p.repos[at].clone()
+        at += 1
         buildmaster.go_on(job)?
         let folder = buildmaster.copy_of(job, r) catch { buildmaster.Stopped { text } => fail buildmaster.Stopped { text: "$r: $text" } }
         let head = buildmaster.head_of(folder, store.word(p.from))
         if head.is_empty() { fail buildmaster.Stopped { text: "$r has no branch ${store.word(p.from)}" } }
         buildmaster.clean_at(job, folder, head)?
-        let _ = deps.insert(r.clone(), buildmaster.builds_on(folder)?)
+        let on = buildmaster.builds_on(folder)?
+        for d in on {
+            if p.repos.contains(d) || !goes_along(r, d) { continue }
+            let its = buildmaster.copy_of(job, d) catch { buildmaster.Stopped { text } => fail buildmaster.Stopped { text: "$r builds on $d: $text" } }
+            let lacks = [b.clone() for (_, b) in buildmaster.hops(store.word(p.from), store.word(p.to)) if buildmaster.head_of(its, b).is_empty()]
+            if lacks.is_empty() { continue }
+            buildmaster.note(job, "$d goes along: $r builds on it, and it has no branch ${std.text.join(lacks, " and no ")} yet")
+            p.repos.push(d.clone())
+        }
+        let _ = deps.insert(r.clone(), on)
     }
     p.repos = buildmaster.in_order(p.repos, deps)
     p.steps = plan(p.repos, p.from, p.to)
@@ -78,7 +91,7 @@ priv fn step(mut p: Promotion, i: u64, job: buildmaster.Job, who: buildmaster.Pu
                 p.steps[i].commit = commit.clone()
                 if move_it {
                     let folder = buildmaster.folder_of_copy(s.repo)
-                    p.steps[i].builds = buildmaster.gate(job, s.repo, folder, commit)?
+                    p.steps[i].builds = buildmaster.gate(job, buildmaster.Trial { repo: s.repo.clone(), folder: folder.clone(), commit: commit.clone(), target: target.clone() })?
                     buildmaster.go_on(job)?
                     buildmaster.push(job, folder, commit, target)?
                     p.steps[i].state = .Moved

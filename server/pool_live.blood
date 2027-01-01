@@ -44,7 +44,7 @@ pub fn drops_out(build_sid: str) -> u32 needs { buildmaster.Home, sql.Db, store.
     // The same file can be of another build too: then it stays.
     let others: Vec<str> = []
     for x in store.all<buildmaster.build.Build>()? { if x.sid != b.sid { for f in x.files { if f.drop is .Some(d) { others.push(d.clone()) } } } }
-    let mine = [((f.pool ?? "").clone(), (f.drop ?? "").clone()) for f in b.files if !(f.drop ?? "").is_empty() && !others.contains(f.drop ?? "")]
+    let mine = [((f.pool ?? "").clone(), (f.drop ?? "").clone()) for f in b.files if !(f.drop ?? "").is_empty() && (f.pool ?? "") != buildmaster.OF_BUILDER && !others.contains(f.drop ?? "")]
     if mine.is_empty() { return 0 }
     let h = hero()
     let gone = try { with_timeout(std.time.millis(6 * buildmaster.PATIENCE_MS)) {

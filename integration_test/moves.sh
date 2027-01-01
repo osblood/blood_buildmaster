@@ -74,5 +74,5 @@ for _ in $(seq 100); do last promotions | grep -q running && break; sleep 0.2; d
 "$bin" promotion-cancel "$(last promotions | cut -d' ' -f1)" >/dev/null
 [ "$(wait_for promotions)" = cancelled ] && [ "$(head_of integration)" = "$there" ] || fail "$(last promotions)"
 
-[ -z "$(g ls-remote origin 'refs/heads/*_gate')" ] || fail "a branch of the gate stayed on the Forge"
+[ -z "$(g ls-remote origin 'refs/heads/*_gate_*')" ] || fail "a branch of the gate stayed on the Forge"
 echo "all good"

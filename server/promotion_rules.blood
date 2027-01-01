@@ -5,6 +5,15 @@ impl store.Rules for Promotion {}
 
 pub fn channel_of(name: str) -> Channel { match name { "integration" => .Integration, "main" => .Main, _ => .Development } }
 
+/// Whether `dep` may be taken along when `repo` is promoted: it is a Hero repository, or of the same owner, as blood_lib is for our
+/// Blood repositories. What somebody else owns is never moved unasked.
+pub fn goes_along(repo: str, dep: str) -> bool { buildmaster.is_hero_repo(dep) || repo.split("/")[0] == dep.split("/")[0] }
+
+test "what a repository builds on goes along, unless it is of somebody else" {
+    assert goes_along("blood_code/blood_planner", "blood_code/blood_lib") && goes_along("lhumina_code/a", "lhumina_research/b")
+    assert !goes_along("me/test", "blood_code/blood_lib")
+}
+
 /// All steps, channel by channel.
 pub fn plan(repos: Vec<str>, from: Channel, to: Channel) -> Vec<PromotionStep> {
     let out: Vec<PromotionStep> = []

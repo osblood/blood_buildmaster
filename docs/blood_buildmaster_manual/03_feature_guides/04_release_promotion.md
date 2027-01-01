@@ -17,10 +17,17 @@ Promotions always move strictly upward:
 
 Every live promotion follows a strict four-phase pipeline designed to prevent broken or half-merged releases:
 
-1. **All-or-nothing preflight check**: Buildmaster fetches every selected repository into its isolated working copy and tests the merge locally. If **any** repository has a merge conflict or missing branch, the entire promotion stops immediately and **nothing is moved**.
+1. **All-or-nothing preflight check**: Buildmaster fetches every selected repository into its isolated working copy and tests the merge locally. A target branch that is not there yet is made at the end. If **any** repository has a merge conflict, or not even the source branch, the entire promotion stops immediately and **nothing is moved**.
 2. **Dependency-ordered rewriting and signing**: Repositories are processed upstream-first. For each repository, Buildmaster merges the source branch, rewrites Hero dependencies in `Cargo.toml` to point at the target channel, updates `Cargo.lock` to match, and creates an SSH-signed commit.
-3. **Temporary gate branch (`promotion_<sid>_gate`)**: Before touching the target branch, Buildmaster pushes the signed commit to a temporary branch named `promotion_<sid>_gate`, triggers both a **release build** and a **test run** of that exact commit, waits up to 6 hours for both to pass, and deletes the temporary branch afterward.
+3. **Temporary gate branch (`promotion_<sid>_gate_<target>`)**: Before touching the target branch, Buildmaster pushes the signed commit to a temporary branch named `promotion_<sid>_gate_<target>`, triggers both a **release build** and a **test run** of that exact commit, waits up to 6 hours for both to pass, and deletes the temporary branch afterward.
 4. **Fail-fast, non-forced push**: Only after both gate builds succeed does Buildmaster push the commit to the target branch—never with `--force`. If a repository fails its gate build or the target branch moved concurrently on the Forge, the promotion stops immediately; repositories already promoted earlier in the run remain moved, and remaining repositories are marked **Passed over** (`skipped`).
+
+## Blood Repositories
+
+A Blood repository is built with the newest `blood_lib`, and where it needs them `blood_oschema`, `poraui` and `blood_mycelium`, **of the same branch**. So:
+
+- On the gate branch, a builder takes those of the **target** branch. One that has no such branch yet is taken from `development`, and the log says so.
+- In a promotion of several repositories, the libraries go first. One that lacks the target branch **goes along by itself**, and the log says so: that makes its branch. A library that has the branch moves only when you name it.
 
 ## Running a Promotion
 

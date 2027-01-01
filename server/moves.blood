@@ -89,12 +89,29 @@ priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) 
 priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Stopped } { std.sys.Fs.read_text(path) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$path: $kind" }, _ => fail Stopped { text: "$path is not text" } } }
 priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Stopped } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$path: $kind" } } }
 
-/// The repositories that this one builds on, by its manifests; for Blood that is blood_lib.
+/// The repositories that this one builds on, by its manifests; for Blood those that a builder puts beside it.
 pub fn builds_on(folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
     let out: Vec<str> = []
     for m in tracked(folder, "Cargo.toml") { let (_, slugs) = repinned(text_of("$folder/$m")?, ""); for s in slugs { if !out.contains(s) { out.push(s.clone()) } } }
     if there("$folder/lib.mk") { out.push(LIB.clone()) }
+    if there("$folder/workspace.blood") { for o in beside(text_of("$folder/workspace.blood")?, there("$folder/services")) { if !out.contains(o) { out.push(o.clone()) } } }
     out
+}
+
+/// What a builder puts beside a repository in Blood, next to blood_lib: as `beside` in `build_rules` of blood_builder.
+priv fn beside(workspace: str, services: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    if services { out.push("blood_code/blood_oschema") }
+    // `hero_link` is of blood_lib; all others with that name are of the windows.
+    let w = workspace.replace("\"lib/hero_link\"", "")
+    if w.contains("\"lib/poraui") || w.contains("\"lib/hero") { out.push("blood_code/poraui") }
+    if workspace.contains("\"lib/mycelium_node\"") { out.push("blood_code/blood_mycelium") }
+    out
+}
+
+test "a Blood repository goes up after what it is built with" {
+    assert beside("members: [\"server\", \"lib/mycelium_node\", \"lib/hero_link\"]", true) == ["blood_code/blood_oschema", "blood_code/blood_mycelium"].to_vec()
+    assert beside("members: [\"app\", \"lib/hero\"]", false) == ["blood_code/poraui"].to_vec() && beside("", false).is_empty()
 }
 
 /// Points the Hero dependencies of every manifest at `branch`; which files changed.
@@ -240,13 +257,18 @@ pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher, alon
     .Some(made ?? from)
 }
 
+/// A commit that is tried before it goes to the branch `target`. `folder`: our copy of the repository.
+pub struct Trial { pub repo: str, pub folder: str, pub commit: str, pub target: str }
+
 /// Builds and tests a commit of ours on a branch of its own, which is gone afterwards. Its builds, when all are good.
-pub fn gate(job: Job, repo: str, folder: str, commit: str) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
+pub fn gate(job: Job, g: Trial) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
+    let (repo, folder, commit) = (g.repo.clone(), g.folder.clone(), g.commit.clone())
     let kind = if there("$folder/workspace.blood") || there("$folder/package.blood") { buildmaster.build.BuildKind.Blood } else if there("$folder/Cargo.toml") { buildmaster.build.BuildKind.Rust } else {
         note(job, "$repo has nothing to build")
         return []
     }
-    let branch = "${job.sid}_gate"
+    // A builder takes the libraries of the branch at its end: those that it will be built with there.
+    let branch = "${job.sid}_gate_${g.target}"
     step(job, folder, ["git", "push", "-q", "origin", "$commit:refs/heads/$branch"])?
     let out = try gate_on(job, repo, branch, commit, kind)
     // Also after a failure; one that stays is only a name.

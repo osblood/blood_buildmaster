@@ -36,7 +36,7 @@ priv fn row(mut r: LockRow, run: LockRun, job: buildmaster.Job, who: buildmaster
     if run.dry_run { r.state = .Behind; return }
     let text = "chore(locks): move dependencies to their newest commits\n\n${std.text.join(["- $m" for m in r.moved], "\n")}\n\nBy ${buildmaster.NAME}, ${job.sid}."
     let .Some(commit) = buildmaster.commit_all(job, folder, who, text)? else { r.state = .Current; return }
-    let _ = buildmaster.gate(job, r.repo, folder, commit)?
+    let _ = buildmaster.gate(job, buildmaster.Trial { repo: r.repo.clone(), folder: folder.clone(), commit: commit.clone(), target: run.branch.clone() })?
     buildmaster.go_on(job)?
     buildmaster.push(job, folder, commit, run.branch)?
     let _ = heads.insert("${r.repo} ${run.branch}", commit.clone())

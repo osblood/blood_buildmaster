@@ -119,4 +119,4 @@ hbuildmaster builder-install my_mac        # install it
 hbuildmaster builder-blood my_mac 0.0.29   # bring a version of Blood
 ```
 
-The master fetches the files of a build from that builder itself, checks them, and puts them in its own pool (`BLOOD_BUILDMASTER_FAR_POOL`), so there are copies on other machines as before.
+The master fetches the files of a build from that builder itself, checks them, and puts them in its own pool (`BLOOD_BUILDMASTER_POOL`), so there are copies on other machines as before.

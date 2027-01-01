@@ -90,6 +90,7 @@ Blood Buildmaster reads its operational settings through `lab secrets get` at st
 | `BLOOD_BUILDMASTER_POOL_HERO` | Optional | 64-hex router key hosting the drop pool (default = local `hero_router`) |
 | `BLOOD_BUILDMASTER_ADDRESS` | For downloads | The public address of the programs, such as `https://builds.twin.tf`. Without it there is no `install.sh` |
 | `BLOOD_BUILDMASTER_FAR_POOL` | Optional | Local router alias for the remote builders' drop pool (default `hero_builds`) |
+| `BLOOD_BUILDMASTER_POOL` | Optional | Our own pool, where the files of builders that stand alone go (default `blood_builds`) |
 <!-- mdbooklet:avoid-break-end -->
 
 ## Deploying on a Linux Host as `root`

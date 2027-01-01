@@ -17,6 +17,8 @@ pub struct Places {
     pub pool_hero: str = "",
     /// What our own router calls the pool that builders on other machines leave their files in.
     pub far_pool: str = "hero_builds",
+    /// Our own pool: for the files of builders that have none, so that there are copies of them on other machines.
+    pub own_pool: str = "blood_builds",
     /// Where the programs are for everybody, `https://...` without a / at the end, or "".
     pub address: str = "",
 }
