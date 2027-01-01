@@ -52,12 +52,12 @@ Asking for something needs an admin there. A promotion and a lock update begin a
 make release image                                        # image: as an account that may use docker; it says its name
 sudo install -m755 target/hbuildmaster ~/hero/bin/hdocs /root/hero/bin/     # hdocs: only for books
 # then, in a login shell of root (`sudo su -`):
-printf %s blood_build:0.0.26-ui1-rust1.99 | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
+printf %s blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
 printf %s local | lab secrets set BLOOD_BUILDMASTER_TRIAL_HERO
 hbuildmaster --start && hbuildmaster builder-add ledger local
 ```
 
-The image can hold two versions of Blood, for the time that the repositories move from one to the next: `BLOOD_NEXT=0.0.28 BLOOD_NEXT_INSTALLER=<sha256 of tools/install/install.sh of that tag> make image`. `blood` takes the one that `workspace.blood` of a repository names. The window parts of the second are in `~/.local/blood-ui-<version>`. It also has OpenSSL (`libssl-dev`); a program linked to it needs `libcrypto.so.3` where it runs. Without Docker, `make image` uses podman; its name then begins with `localhost/`, which has to go before the image is saved for the pool.
+The image holds the Blood that `blood_lib` names in `scripts/versions.sh`, and the one before it (`BLOOD_BEFORE`) while repositories still move. `blood` takes the one that `workspace.blood` of a repository names. The window parts of the one before are in `~/.local/blood-ui-<version>`. It also has OpenSSL (`libssl-dev`); a program linked to it needs `libcrypto.so.3` where it runs. Without Docker, `make image` uses podman; its name then begins with `localhost/`, which has to go before the image is saved for the pool.
 
 After a new version of Blood, of Rust or of the UI libraries in `blood_lib`: `make image` again, set the new name, and give the builders the new one: put `docker save` of it in the pool `hero_builds`, and set `HERO_BUILDER_BLOOD_IMAGE` on them to `<name>@<drop id>` (or change `IMAGE` in `blood.rs` of hero_rust_builder).
 

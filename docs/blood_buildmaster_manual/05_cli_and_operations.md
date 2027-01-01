@@ -68,7 +68,7 @@ Blood Buildmaster reads its operational settings through `lab secrets get` at st
 | Secret Key | Required | Purpose |
 |---|---|---|
 | `FORGE_TOKEN` | Yes | Read-only Forge token used by Git when cloning repositories for builds and dry runs |
-| `BLOOD_BUILDMASTER_BUILD_IMAGE` | Required as `root` | Container image for local builds (for example `blood_build:0.0.28-ui1-rust1.99`); mandatory when running as `root` |
+| `BLOOD_BUILDMASTER_BUILD_IMAGE` | Required as `root` | Container image for local builds (for example `blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl`); mandatory when running as `root` |
 | `BLOOD_BUILDMASTER_TRIAL_HERO` | For `try` | Target Hero whose `hero_system_sal` runs trial containers (`local` or 64-hex router key) |
 | `BLOOD_BUILDMASTER_PUSH_TOKEN` | For live moves | Forge token with push permissions for live promotions and lock updates |
 | `BLOOD_BUILDMASTER_PUSH_NAME` | For live moves | Git committer name used on signed promotion and lock-update commits |
@@ -90,7 +90,7 @@ make release image
 sudo install -m 755 target/hbuildmaster ~/hero/bin/hdocs /root/hero/bin/
 
 # 3. Configure secrets and start the service in a root login shell (sudo su -)
-printf %s blood_build:0.0.28-ui1-rust1.99 | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
+printf %s blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
 printf %s local | lab secrets set BLOOD_BUILDMASTER_TRIAL_HERO
 hbuildmaster --start
 hbuildmaster builder-add ledger local
@@ -98,13 +98,9 @@ hbuildmaster builder-add ledger local
 
 ### Dual-Version Blood Build Images
 
-During Blood compiler transitions, `make image` can bundle two Blood versions inside one container image so each repository automatically compiles with the version declared in its `workspace.blood`:
+The image holds the Blood version that `blood_lib` names in `scripts/versions.sh`. While repositories move to a new version it also holds the one before, named there as `BLOOD_BEFORE`. Each repository compiles with the version in its own `workspace.blood`. `make image` needs no further settings; it prints the name of the image.
 
-```bash
-BLOOD_NEXT=0.0.28 \
-BLOOD_NEXT_INSTALLER=<sha256-of-install.sh> \
-make image
-```
+A version that is not in the image still builds: the build downloads it first. That takes longer, and fails when GitHub or the Ubuntu servers do not answer.
 
 After rebuilding the image for a new Blood, Rust, or `blood_lib` UI release, update `BLOOD_BUILDMASTER_BUILD_IMAGE`, save the image (`docker save`) into the `hero_builds` drop pool, and point remote builders' `HERO_BUILDER_BLOOD_IMAGE` setting to `<image-name>@<drop-id>`.
 
