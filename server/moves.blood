@@ -89,10 +89,13 @@ priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) 
 priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Stopped } { std.sys.Fs.read_text(path) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$path: $kind" }, _ => fail Stopped { text: "$path is not text" } } }
 priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Stopped } { std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { std.sys.IoError { kind, .. } => fail Stopped { text: "$path: $kind" } } }
 
+/// A repository in Blood. What it has of Rust are judges that its tests compare with: those follow nothing, and nothing is built with them.
+priv fn is_blood(folder: str) -> bool needs { std.sys.Fs } { there("$folder/workspace.blood") || there("$folder/package.blood") }
+
 /// The repositories that this one builds on, by its manifests; for Blood those that a builder puts beside it.
 pub fn builds_on(folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
     let out: Vec<str> = []
-    for m in tracked(folder, "Cargo.toml") { let (_, slugs) = repinned(text_of("$folder/$m")?, ""); for s in slugs { if !out.contains(s) { out.push(s.clone()) } } }
+    for m in if is_blood(folder) { [] } else { tracked(folder, "Cargo.toml") } { let (_, slugs) = repinned(text_of("$folder/$m")?, ""); for s in slugs { if !out.contains(s) { out.push(s.clone()) } } }
     if there("$folder/lib.mk") { out.push(LIB.clone()) }
     if there("$folder/workspace.blood") { for o in beside(text_of("$folder/workspace.blood")?, there("$folder/services")) { if !out.contains(o) { out.push(o.clone()) } } }
     out
@@ -117,6 +120,7 @@ test "a Blood repository goes up after what it is built with" {
 /// Points the Hero dependencies of every manifest at `branch`; which files changed.
 priv fn repin(folder: str, branch: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
     let out: Vec<str> = []
+    if is_blood(folder) { return out }
     for m in tracked(folder, "Cargo.toml") {
         let was = text_of("$folder/$m")?
         let (new, _) = repinned(was, branch)
@@ -149,6 +153,7 @@ priv fn settle(job: Job, folder: str, target: str) needs { Home, std.sys.Process
 /// `heads`: what is known already of `owner/name branch`; a head that this run pushed is in it.
 pub fn move_locks(job: Job, folder: str, repo: str, mut heads: Map<str, str>) -> Vec<str> needs { Home, std.sys.Process, std.sys.Fs, std.sys.Net, std.tasks.Tasks } fails { Stopped } {
     let moved: Vec<str> = []
+    if is_blood(folder) { return moved }
     // Cargo gets a copy: what it writes there is only taken over when it is a lock.
     let copy = "${job.work}/${name_of(repo)}"
     let ready = false
@@ -263,7 +268,7 @@ pub struct Trial { pub repo: str, pub folder: str, pub commit: str, pub target: 
 /// Builds and tests a commit of ours on a branch of its own, which is gone afterwards. Its builds, when all are good.
 pub fn gate(job: Job, g: Trial) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
     let (repo, folder, commit) = (g.repo.clone(), g.folder.clone(), g.commit.clone())
-    let kind = if there("$folder/workspace.blood") || there("$folder/package.blood") { buildmaster.build.BuildKind.Blood } else if there("$folder/Cargo.toml") { buildmaster.build.BuildKind.Rust } else {
+    let kind = if is_blood(folder) { buildmaster.build.BuildKind.Blood } else if there("$folder/Cargo.toml") { buildmaster.build.BuildKind.Rust } else {
         note(job, "$repo has nothing to build")
         return []
     }
