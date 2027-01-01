@@ -23,10 +23,25 @@ pub fn read_words(args: Vec<str>) -> Option<Asked> {
     .Some(out)
 }
 
+/// An error in one line, for a list: of the output of a compiler the first line that names one. The log has it all.
+priv fn brief(error: str) -> str {
+    let lines: Vec<str> = []
+    for l in error.split("\n") { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    if lines.is_empty() { return "" }
+    if lines.len() == 1 { return lines[0].clone() }
+    for l in lines { if l.contains("error") || l.contains("rejected") || l.contains("FAIL") || l.starts_with("fail") { return "$l ..." } }
+    "${lines[0]} ..."
+}
+
+test "an error of many lines is one line in a list" {
+    assert brief("one") == "one" && brief("") == ""
+    assert brief("pkg: 5 verified\nlinks: new\n  error: no such type\nmake: 2") == "error: no such type ..." && brief("a\nb") == "a ..."
+}
+
 priv fn line_of(b: buildmaster.build.Build) -> str {
     let what = "${b.repo}${if b.path.is_empty() { "" } else { "/${b.path}" }} ${b.git_ref}"
     let commit = if b.commit.len() == 40 { b.commit[0..8].clone() } else { "-" }
-    let more = b.error ?? (b.waits_for ?? "")
+    let more = if b.error is .Some(e) { brief(e) } else { (b.waits_for ?? "").clone() }
     "${b.sid ?? ""}  ${store.word(b.state)}  ${store.word(b.kind)} ${store.word(b.level)}${if b.platforms.is_empty() { "" } else { " for ${std.text.join(b.platforms, ",")}" }}  $what  $commit  ${b.builder}${if more.is_empty() { "" } else { "  ($more)" }}"
 }
 
@@ -118,11 +133,11 @@ priv fn request(a: Asked) -> Option<buildmaster.build.BuildReq> {
 }
 
 priv fn show_promotion(p: buildmaster.promotion.Promotion) needs { std.sys.Stdio } {
-    command_line.say("${p.sid ?? ""}  ${store.word(p.state)}  ${store.word(p.from)} to ${store.word(p.to)}${if p.dry_run { ", only a look" } else { "" }}  ${p.repos.len()} repositories${if p.error is .Some(e) { "  ($e)" } else { "" }}")
+    command_line.say("${p.sid ?? ""}  ${store.word(p.state)}  ${store.word(p.from)} to ${store.word(p.to)}${if p.dry_run { ", only a look" } else { "" }}  ${p.repos.len()} repositories${if p.error is .Some(e) { "  (${brief(e)})" } else { "" }}")
 }
 
 priv fn show_run(r: buildmaster.locks.LockRun) needs { std.sys.Stdio } {
-    command_line.say("${r.sid ?? ""}  ${store.word(r.state)}  ${r.branch}${if r.dry_run { ", only a look" } else { "" }}  ${r.rows.len()} repositories  by ${r.asked_by}${if r.error is .Some(e) { "  ($e)" } else { "" }}")
+    command_line.say("${r.sid ?? ""}  ${store.word(r.state)}  ${r.branch}${if r.dry_run { ", only a look" } else { "" }}  ${r.rows.len()} repositories  by ${r.asked_by}${if r.error is .Some(e) { "  (${brief(e)})" } else { "" }}")
 }
 
 priv fn show_group(g: buildmaster.stats.StatsGroup) needs { std.sys.Stdio } {
