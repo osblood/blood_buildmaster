@@ -1,6 +1,8 @@
 # Overview and Capabilities
 
-**Blood Buildmaster** (`blood_buildmaster`) is the Hero build-farm coordinator written in Blood. It accepts build requests for Blood apps, Rust binaries, and `hdocs` documentation books, dispatches compilation to your builders, `blood_builder` or `hero_builder`,, keeps build logs and artifacts, verifies finished binaries in disposable containers, and manages branch promotions and dependency lock updates.
+**Blood Buildmaster** (`blood_buildmaster`) is the Hero build-farm coordinator written in Blood. It accepts build requests for Blood apps, Rust binaries, and `hdocs` documentation books, dispatches compilation to your builders, `blood_builder` or `hero_builder`, keeps build logs and artifacts, verifies finished binaries in disposable containers, and manages branch promotions and dependency lock updates.
+
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hbuildmaster` is one of them.
 
 All traffic travels over Hero's binary RPC socket (`rpc_bin.sock`) through `hero_router`—including calls to remote Heroes and builders. The service exposes no HTTP server and no JSON API.
 
