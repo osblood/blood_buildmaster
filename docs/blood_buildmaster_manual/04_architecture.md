@@ -1,6 +1,6 @@
 # Architecture
 
-Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`, the app `hbuildmaster`) written in Blood. Its server binary embeds all OSchema definitions, the `Builds` Navigator happ (`services/blood_buildmaster/happs/builds`), and the CLI client—so one executable provides the daemon, operator commands, and UI metadata with zero external HTTP stack.
+Blood Buildmaster is a single-binary Hero service (`blood_buildmaster`, the app `hbuildmaster`) written in Blood. Its server binary embeds all OSchema definitions, the `Builds` Navigator happ (`services/blood_buildmaster/happs/builds`), and the CLI client—so one executable provides the daemon, operator commands, and UI metadata with zero external HTTP stack. All traffic, also to remote Heroes and builders, goes over `rpc_bin.sock` through `hero_router`.
 
 ## Service Domains
 
@@ -102,7 +102,8 @@ Blood Buildmaster separates untrusted repository execution from host secrets:
 - **Containerized execution**: Remote Blood builds run inside a non-privileged container (`uid 10001`, 8 cores, 12 GB RAM, no tokens, seeing only checkouts and log). On the Buildmaster host itself, setting `BLOOD_BUILDMASTER_BUILD_IMAGE` runs local steps inside fresh `hero_system_sal` containers—and **when running as `root`, container execution is mandatory**.
 - **Symlink escape protection**: Before keeping any built artifact, Buildmaster resolves symlinks and verifies the real path stays strictly inside the build's own working directory.
 - **Process-group cancellation**: Every local step executes in its own session (`setsid`) with a recorded PID file so cancelling a build or shutting down the service terminates the entire child process tree cleanly.
-- **Admin gate**: State-mutating RPCs require an admin `hero_router` session, and worker-owned tables (`Build`, `BuildStat`, `Trial`, `Promotion`, `LockRun`) reject direct external writes (`status 4`, code `-32054`).
+- **Who may read**: Build history, logs, builder health, tags and statistics are open to every caller that `hero_router` lets in.
+- **Admin gate**: State-mutating RPCs (builds, builders, tags, trials, promotions, lock files and the drop pool) require an admin `hero_router` session, and worker-owned tables (`Build`, `BuildStat`, `Trial`, `Promotion`, `LockRun`) reject direct external writes (`status 4`, code `-32054`).
 
 ## Crash Recovery
 

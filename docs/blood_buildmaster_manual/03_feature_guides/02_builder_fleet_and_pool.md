@@ -110,7 +110,7 @@ hbuildmaster pool-remove 0101
 
 ## A builder that is one program
 
-A `blood_builder` can [stand alone](https://forge.ourworld.tf/blood_code/blood_builder/src/branch/development/docs/blood_builder_manual/13_stands_alone.md): without `hero_router`, `hero_proc` and drop pool on its machine. Use the key that `hbuilder alone` shows, and give that key a name on your router (`remote_router_set`):
+A `blood_builder` can [stand alone](https://publisher.twin.tf/osblood/builder/): without `hero_router`, `hero_proc` and drop pool on its machine. Use the key that `hbuilder alone` shows, and give that key a name on your router (`remote_router_set`):
 
 ```bash
 hbuildmaster builder-add my_mac <64-hex key of the builder> blood_builder

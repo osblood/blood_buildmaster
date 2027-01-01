@@ -26,9 +26,8 @@ Books (`--kind book`), and trying a program in a container of its own (`hbuildma
 | What | Why not here |
 |---|---|
 | Static analysis, and a text that asks an AI to repair a failed build | not made yet |
-| Keep one build for ever (pin) | not made yet: put a build on a branch of its own |
+| Keep one build for ever (pin) | only by the hash of an app: `hbuildmaster keep` |
 | Older fixes brought to `main` alone (backports) | not made yet |
 | Taking on a builder with one token, and its network test | `builder-add` with the key of its router; its router must let ours in |
 | The Forge over JSON-RPC, documents and metadata of repositories, files that people upload | other services do that |
 | Updating the builders | they update themselves |
-| Programs for macOS in Blood | no builder in Blood runs on a Mac yet |
