@@ -22,7 +22,8 @@ clean() {
 }
 g() { git -C "$w" -c user.name=test -c user.email=test@localhost -c credential.helper= -c 'credential.helper=!f() { echo username=x; echo "password=$(lab secrets get FORGE_TOKEN)"; }; f' "$@"; }
 head_of() { g ls-remote origin "refs/heads/$1" | cut -f1; }
-last() { "$bin" "$1" | head -1; }
+# Not by `head`: that ends the program in the middle of its list, which counts as an error here, now and then.
+last() { local all; all=$("$bin" "$1"); echo "${all%%$'\n'*}"; }
 # Another may use this service at the same time: what is not of our repository is left alone.
 ours() { "$bin" "$1" "$(last "$2" | cut -d' ' -f1)" | grep -q "$repo"; }
 # wait_for promotions|lock-runs: until the newest has ended; its state
@@ -74,7 +75,9 @@ echo "- a conflict is seen in the look"
 g checkout -q -B integration "$two"; echo a > "$w/both"; g add both; g commit -qm a; g push -q origin integration; there=$(head_of integration)
 g checkout -q -B development "$two"; echo b > "$w/both"; g add both; g commit -qm b; g push -qf origin development
 "$bin" promote development integration "$repo" >/dev/null
-[ "$(wait_for promotions)" = failed ] && last promotions | grep -q both && [ "$(head_of integration)" = "$there" ] || fail "a conflict: $(last promotions)"
+[ "$(wait_for promotions)" = failed ] || fail "a conflict was let through: $(last promotions)"
+[[ $(last promotions) == *both* ]] || fail "the conflict is not named: $(last promotions)"
+[ "$(head_of integration)" = "$there" ] || fail "integration moved with a conflict"
 
 echo "- cancel in the middle"
 g checkout -q -B development "$there"; echo c > "$w/other"; g add other; g commit -qm c; g push -qf origin development
