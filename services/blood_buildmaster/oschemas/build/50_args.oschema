@@ -8,6 +8,11 @@ BuildReq = {
   force:     bool   # false=gives back a queued or running build of the same, and a done one of the same 40-hex commit
 }
 
+KeepReq = {
+  sha256: str  # 64-hex, of a program of a good build on main, integration or development
+  by:     str  # who needs it; max 200 bytes
+}
+
 BuildSearch = {
   repo?:  str
   kind?:  BuildKind

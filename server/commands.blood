@@ -309,6 +309,9 @@ priv fn own(args: Vec<str>) -> Option<u8>
         ("log", 2) => return .Some(if show_log(w[1])? { 0 } else { 1 }),
         ("cancel", 2) => command_line.say(if buildmaster.build.BuildApi.build_cancel(w[1])? { "cancelled" } else { "it had ended" }),
         ("remove", 2) => command_line.say(if buildmaster.build.BuildApi.build_remove(w[1])? { "removed" } else { "it was not there" }),
+        ("keep", 3) => { let k = buildmaster.build.BuildApi.build_keep(buildmaster.build.KeepReq { sha256: w[1].clone(), by: w[2].clone() })?; command_line.say("${k.sid ?? ""}  ${k.sha256}  ${k.by}") },
+        ("kept", 1) => for k in buildmaster.build.BuildRows.kept_list_full()? { command_line.say("${k.sid ?? ""}  ${k.sha256}  ${k.by}") },
+        ("unkeep", 2) => command_line.say(if buildmaster.build.BuildRows.kept_delete(w[1])? { "no longer kept" } else { "it was not there" }),
         ("fetch", 4) => fetch(w[1], w[2], w[3])?,
         ("try", 3) => return .Some(try_it(w[1], w[2], a.options.lookup("--image") ?? "ubuntu:24.04")?),
         ("builders", 1) => {

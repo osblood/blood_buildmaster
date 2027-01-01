@@ -10,10 +10,11 @@ priv const GIVE_UP_DAYS: i64 = 30
 priv const DAY_S: i64 = 86_400
 priv const EVERY_S: i64 = 3600
 
-/// The builds that may go. Never what is there to download, and never of the newest commit of a branch.
-pub fn too_old(builds: Vec<buildmaster.build.Build>, heads: Vec<buildmaster.releases.Head>, t: i64) -> Vec<buildmaster.build.Build> {
+/// The builds that may go. Never what is there to download or what somebody needs, and never of the newest commit of a branch.
+pub fn too_old(builds: Vec<buildmaster.build.Build>, heads: Vec<buildmaster.releases.Head>, kept: Vec<buildmaster.build.Kept>, t: i64) -> Vec<buildmaster.build.Build> {
     let served: Vec<str> = []
     for s in shelf(builds) { if !served.contains(s.sid) { served.push(s.sid.clone()) } }
+    for s in kept_builds(builds, kept) { served.push(s.sid.clone()) }
     let sorted = builds.clone()
     sorted.sort_by() { a, b => (rpcbin.number_of(b.sid ?? "") ?? 0).cmp(rpcbin.number_of(a.sid ?? "") ?? 0) }
     let seen: Map<str, u64> = Map.new()
@@ -33,7 +34,7 @@ pub fn too_old(builds: Vec<buildmaster.build.Build>, heads: Vec<buildmaster.rele
 
 priv fn throw_away() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
     let t = now().secs
-    for b in too_old(store.all<buildmaster.build.Build>()?, store.all<buildmaster.releases.Head>()?, t) {
+    for b in too_old(store.all<buildmaster.build.Build>()?, store.all<buildmaster.releases.Head>()?, store.all<buildmaster.build.Kept>()?, t) {
         let sid = (b.sid ?? "").clone()
         // First the pool: without the row nobody knows any more that its files are there.
         let kept: Option<rpcbin.Fault> = (try buildmaster.pool.drops_out(sid)).err()
@@ -48,7 +49,10 @@ priv fn throw_away() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Cloc
 /// The files to download that are not on this disk any more come from the pool again.
 priv fn bring_back() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } fails { rpcbin.Fault } {
     let done: Vec<str> = []
-    for s in shelf(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?) {
+    let good = store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?
+    let wanted = shelf(good)
+    for s in kept_builds(good, store.all<buildmaster.build.Kept>()?) { wanted.push(s.clone()) }
+    for s in wanted {
         if s.drop.is_empty() || done.contains(s.sid) { continue }
         let p = Home.places()
         // Without the packed one: from before that was kept.
@@ -106,7 +110,16 @@ priv fn ended(n: i64, commit: str, day: i64) -> buildmaster.build.Build {
 test "old builds go, and not what is served, the newest commit or the last two" {
     let all: Vec<buildmaster.build.Build> = [ended(1, "a", 1), ended(2, "b", 2), ended(3, "c", 3), ended(4, "d", 4), ended(5, "e", 5)]
     let head = buildmaster.releases.Head { repo: "a/x", branch: "main", commit: "b", kind: "blood", private: false, seen_at: rpcbin.Time { secs: 0 } }
-    let names: Vec<str> = [b.commit.clone() for b in too_old(all, [head], 100 * DAY_S)]
+    let names: Vec<str> = [b.commit.clone() for b in too_old(all, [head], [], 100 * DAY_S)]
     assert names == ["c", "a"].to_vec()
-    assert too_old(all, [], 8 * DAY_S).len() == 1 && too_old(all, [], 5 * DAY_S).is_empty()
+    assert too_old(all, [], [], 8 * DAY_S).len() == 1 && too_old(all, [], [], 5 * DAY_S).is_empty()
+}
+
+test "a build that somebody needs stays, and goes when nobody does" {
+    let all: Vec<buildmaster.build.Build> = [ended(1, "a", 1), ended(2, "b", 2), ended(3, "c", 3), ended(4, "d", 4), ended(5, "e", 5)]
+    all[0].files[0].sha256 = "old"
+    let needs_it = buildmaster.build.Kept { sha256: "old", by: "test_ledger/names" }
+    let without: Vec<str> = [b.commit.clone() for b in too_old(all, [], [], 100 * DAY_S)]
+    let with_it: Vec<str> = [b.commit.clone() for b in too_old(all, [], [needs_it], 100 * DAY_S)]
+    assert without.contains("a") && !with_it.contains("a") && with_it.len() + 1 == without.len()
 }

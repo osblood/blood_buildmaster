@@ -9,6 +9,13 @@ BuiltFile = {
   packed_bytes?: u64  # of the same file as zstd, which is kept too; ?=it is not
 }
 
+# A program that somebody needs for as long as this row is there: a ledger, for the version of an app. [rootobject]
+# Written with build_keep.
+Kept = {
+  sha256: str @nonblank @index  # of the program
+  by:     str @nonblank         # who needs it, such as ledgerabc/names
+}
+
 # Build [rootobject]
 # Written by the service only.
 Build = {

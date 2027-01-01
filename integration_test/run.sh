@@ -60,6 +60,21 @@ program=$("$bin" show "$blood" | awk '$2 == "linux-x86_64" {print $1; exit}')
 "$bin" show "$rust" | grep -q 'drop ' || fail "$rust left no program"
 "$bin" show "$book" | grep -q book.pdf || fail "$book left no pdf"
 
+echo "- a program by its hash, and a build that somebody needs"
+address=${BLOOD_BUILDMASTER_ADDRESS:-https://builds.twin.tf}
+sums=$(curl -fsS "$address/latest/development/linux-x86_64/SHA256SUMS")
+read -r sha file <<< "$sums"
+curl -fsS "$address/sha256/$sha" | sha256sum | grep -q "^$sha " || fail "$file did not come by its hash"
+curl -fsS "$address/sha256/$sha.zst" | zstd -dc | sha256sum | grep -q "^$sha " || fail "$file did not come packed by its hash"
+none=$(printf '0%.0s' $(seq 64))
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$address/sha256/$none")" = 404 ] || fail "a hash that nobody has is not 404"
+[ "$(code keep "$none" test_ledger/x)" = 1 ] || fail "a hash that nobody has was kept"
+kept=$("$bin" keep "$sha" test_ledger/x | awk '{print $1}')
+[ "$("$bin" keep "$sha" test_ledger/x | awk '{print $1}')" = "$kept" ] || fail "the same again gave another row"
+"$bin" kept | grep -q "$sha  test_ledger/x" || fail "it is not in the list of what is kept"
+"$bin" unkeep "$kept" >/dev/null
+if "$bin" kept | grep -q test_ledger/x; then fail "it is still kept"; fi
+
 if [ -n "$(lab secrets get BLOOD_BUILDMASTER_TRIAL_HERO 2>/dev/null || true)" ]; then
     echo "- a trial in a container"
     "$bin" try "$blood" "/build/$program --info" >/dev/null || fail "the trial of $blood"

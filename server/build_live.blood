@@ -99,8 +99,17 @@ pub layer BuildApi.Live: BuildApi needs { buildmaster.Home, rpcbin.Caller, sql.D
     fn build_remove(build_sid: str) -> bool fails { rpcbin.Fault } {
         let .Some(b) = store.find<Build>(build_sid)? else { return false }
         if b.ended_at is .None { fail store.refused("it has not ended: cancel it first") }
+        for k in store.all<Kept>()? { for s in buildmaster.kept_builds([b.clone()], [k.clone()]) { fail store.refused("${k.by} needs ${s.name} of it: `hbuildmaster unkeep ${k.sid ?? ""}` first") } }
         buildmaster.gone(build_sid)?
         true
+    }
+
+    fn build_keep(req: KeepReq) -> Kept fails { rpcbin.Fault } {
+        let by = std.text.trim(req.by).clone()
+        if by.is_empty() || by.len() > 200 { fail store.refused("say who needs it, in at most 200 bytes") }
+        if !buildmaster.is_hash(req.sha256) || buildmaster.with_hash(store.having<Build>([store.word_cell("state", "done")])?, req.sha256) is .None { fail store.refused("there is no program here with the SHA-256 `${req.sha256}`") }
+        for k in store.having<Kept>([store.word_cell("sha256", req.sha256)])? { if k.by == by { return k.clone() } }
+        store.put<Kept>(Kept { sha256: req.sha256.clone(), by })?
     }
 
     fn build_search(req: BuildSearch) -> std.Vec<Build> fails { rpcbin.Fault } {

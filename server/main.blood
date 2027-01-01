@@ -24,6 +24,8 @@ priv const OWN: str = "
   unwatch NAME         no more
   branches [REPO]      the newest commit of each branch, and how its builds went
   programs [BRANCH]    the programs to download, and where
+  keep SHA256 WHO      the build of this program stays for as long as WHO needs it, such as ledgerabc/names
+  kept                 what is kept, and for whom;  unkeep SID: no longer
   builders             the machines that build, asked now
   builder-add NAME KEY [SERVICE]    a machine, by the key of its router (local: this Hero);
         SERVICE when it has two: hero_builder (in Rust) or blood_builder (in Blood)
@@ -63,7 +65,7 @@ priv fn about(carried: rpcbin.Carried) -> command_line.About { command_line.Abou
 priv fn short(full: str) -> str { let parts = full.split("/"); if parts.len() == 3 { "${parts[1]}/${parts[2]}" } else { "" } }
 
 /// Rows that only the workers write, and what would write rows past our rules.
-priv const CLOSED: [str; 9] = ["stats/build_stat_set", "build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed", "promotion/promotion_set", "locks/lock_run_set", "releases/head_set", "releases/head_delete"]
+priv const CLOSED: [str; 10] = ["build/kept_set", "stats/build_stat_set", "build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed", "promotion/promotion_set", "locks/lock_run_set", "releases/head_set", "releases/head_delete"]
 
 /// Reading is for everybody whom the router lets in. A build runs the code of others on this machine, so asking for one is for an admin.
 priv fn may_call(m: rpcbin.Method, who: rpcbin.SessionInfo) fails { rpcbin.Fault } {

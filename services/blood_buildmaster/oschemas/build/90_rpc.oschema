@@ -4,7 +4,8 @@ service BuildApi {
 
   build_start(req: BuildReq)       -> Build          # ASYNC→build_get; admin
   build_cancel(build_sid: str)     -> bool           # admin; false=had ended
-  build_remove(build_sid: str)     -> bool           # admin; with its log and files; not a running one
+  build_remove(build_sid: str)     -> bool           # admin; with its log and files; not a running one, or one that is kept
+  build_keep(req: KeepReq)         -> Kept           # admin; its build stays until kept_delete of this row; the same again gives the same row
   build_search(req: BuildSearch)   -> [Build]        @readonly  # newest first
   build_latest(req: BuildReq)      -> Build          @readonly  # newest done one of that repo, ref, kind, level and path
   build_log_read(req: LogRead)     -> LogPart        @readonly

@@ -24,6 +24,7 @@ They are always made in the same way, so you can write one without looking it up
 |---|---|
 | `latest/<branch>/<platform>/<program>` | the newest good program, of whatever repository |
 | `latest/<branch>/<platform>/SHA256SUMS` | the checksums, for `sha256sum -c` |
+| `sha256/<hash>`, and `.zst` | one program by its SHA-256, also an older one. It is not in any list: you must know the hash |
 | `latest/<branch>/<platform>/VERSIONS` | program, repository and commit, one on a line |
 | `<owner>/<repo>/<branch>/<platform>/<program>` | the same program by its repository |
 | any program with `.zst` behind it | the same file packed: a third of the size |

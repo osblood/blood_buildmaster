@@ -5,3 +5,4 @@
 namespace buildmaster.build
 
 impl store.Rules for Build {}
+impl store.Rules for Kept {}

@@ -20,6 +20,19 @@ priv fn files() -> Vec<buildmaster.File> needs { buildmaster.Home, rpcbin.Caller
     buildmaster.files_of_shelf(all, buildmaster.Home.places().address)
 }
 
+/// The file of this path when it is one by hash: of every build that is here, not only the newest.
+priv fn by_hash(path: str) -> Option<buildmaster.File> needs { rpcbin.Caller, sql.Db, store.Place } fails { rpcbin.Fault } {
+    let start = "${buildmaster.BY_HASH}/"
+    if !path.starts_with(start) { return .None }
+    let rest = path[start.len()..path.len()].clone()
+    let (sha, packed): (str, bool) = if rest.ends_with(".zst") { (rest[0..rest.len() - 4].clone(), true) } else { (rest.clone(), false) }
+    if !buildmaster.is_hash(sha) { return .None }
+    let Some(s) = buildmaster.with_hash(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?, sha) else { return .None }
+    if packed && s.packed == 0 { return .None }
+    if !is_ours() && !buildmaster.releases.public_repos()?.contains(s.repo) { return .None }
+    .Some(buildmaster.File { path: path.clone(), leaf: if packed { .Packed(s.clone()) } else { .Program(s.clone()) }, made: s.made })
+}
+
 priv fn full(drive: str, path: str) -> str { if path.is_empty() { drive.clone() } else { "$drive/$path" } }
 
 priv fn entry(name: str, file: Option<buildmaster.File>, made: i64) -> VfsEntry {
@@ -33,7 +46,7 @@ priv fn entry(name: str, file: Option<buildmaster.File>, made: i64) -> VfsEntry 
     e
 }
 
-priv fn drive_of(name: str) -> VfsInfo { VfsInfo { id: name.clone(), name: name.clone(), description: .Some(if name == buildmaster.LATEST { "The newest programs of all repositories" } else { "The programs of $name" }) } }
+priv fn drive_of(name: str) -> VfsInfo { VfsInfo { id: name.clone(), name: name.clone(), description: .Some(if name == buildmaster.LATEST { "The newest programs of all repositories" } else if name == buildmaster.BY_HASH { "Every program by its SHA-256. Ask for one: they are not listed" } else { "The programs of $name" }) } }
 
 /// The file of a build on this disk. `packed`: as zstd.
 priv fn on_disk(s: buildmaster.Served, packed: bool) -> str needs { buildmaster.Home } {
@@ -58,6 +71,7 @@ pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, s
         VfsPage { items: [drive_of(i.0) for i in buildmaster.listed_in(files()?, "") if i.0 > from_] }
     }
     fn vfs_get(vfs: str) -> VfsInfo fails { rpcbin.Fault } {
+        if vfs == buildmaster.BY_HASH { return drive_of(vfs) }
         if vfs.contains("/") || buildmaster.listed_in(files()?, vfs).is_empty() { fail not_there(vfs) }
         drive_of(vfs)
     }
@@ -73,6 +87,7 @@ pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, s
     }
     fn entry_get(req: VfsPath) -> VfsEntry fails { rpcbin.Fault } {
         let at = full(req.vfs, req.path)
+        if by_hash(at)? is .Some(f) { return entry(f.version(), .Some(f.clone()), f.made) }
         let all = files()?
         let parts = req.path.split("/")
         let name = parts[parts.len() - 1].clone()
@@ -86,7 +101,8 @@ pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, s
     fn file_read(req: FileReadReq) -> rpcbin.Bin fails { rpcbin.Fault } {
         let at = full(req.vfs, req.path)
         let size = std.num.min(req.size.to_u64(), MOST_BYTES)
-        for f in files()? {
+        let all: Vec<buildmaster.File> = if by_hash(at)? is .Some(f) { [f.clone()] } else { files()? }
+        for f in all {
             if f.path != at { continue }
             let same = f.version() == req.etag
             if f.leaf is .Text(t) && same {

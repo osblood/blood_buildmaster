@@ -30,6 +30,30 @@ pub fn shelf(builds: Vec<buildmaster.build.Build>) -> Vec<Served> {
 /// The folder with the programs of all repositories together.
 pub const LATEST: str = "latest"
 
+/// The folder with every program by its SHA-256. It is not listed: who asks knows the hash.
+pub const BY_HASH: str = "sha256"
+
+pub fn is_hash(x: str) -> bool {
+    if x.len() != 64 { return false }
+    for b in std.bytes.of_str(x) { if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false } }
+    true
+}
+
+/// The program with this SHA-256, of any good build of a branch that is still here, also when there is a newer one.
+pub fn with_hash(builds: Vec<buildmaster.build.Build>, sha: str) -> Option<Served> {
+    for b in builds {
+        for f in b.files { if f.sha256 == sha { for s in shelf([b.clone()]) { if s.sha == sha { return .Some(s.clone()) } } } }
+    }
+    .None
+}
+
+/// The builds of what somebody needs: they are not thrown away.
+pub fn kept_builds(builds: Vec<buildmaster.build.Build>, kept: Vec<buildmaster.build.Kept>) -> Vec<Served> {
+    let out: Vec<Served> = []
+    for k in kept { if with_hash(builds, k.sha256) is .Some(s) { out.push(s.clone()) } }
+    out
+}
+
 /// Where the bytes of a file are.
 pub enum Leaf { Program(Served), Packed(Served), Text(str) }
 
@@ -43,6 +67,7 @@ pub fn File.version(f: File) -> str { match f.leaf { .Program(s) => s.sha.clone(
 ///   <owner>/<repo>/<branch>/<platform>/<program>, and <program>.zst
 ///   latest/<branch>/<platform>/<program>, of all repositories together, with SHA256SUMS and VERSIONS
 ///   latest/install.sh
+/// And without being in the list: sha256/<hash>, and sha256/<hash>.zst
 /// Two repositories with a program of the same name: in `latest` it is that of the first in order of name, always the same.
 pub fn files_of_shelf(all: Vec<Served>, address: str) -> Vec<File> {
     let out: Vec<File> = []
@@ -156,3 +181,12 @@ test "the tree has each program by its repository, and all together in latest" {
 }
 
 test "without an address there is no install.sh" { for f in files_of_shelf(shelf([made("0101", "a/x", "main", ["p"])]), "") { assert !f.path.ends_with("install.sh") } }
+
+test "a program is found by its hash, also when a newer one is there, and not that of a bad build or another branch" {
+    let bad = made("0501", "a/x", "main", ["p"])
+    bad.state = .Failed
+    let all = [made("0201", "a/x", "main", ["p"]), made("0401", "a/x", "main", ["p"]), made("0701", "a/x", "mine", ["p"]), bad].to_vec()
+    assert with_hash(all, "0201p") is .Some(s) && s.sid == "0201"
+    assert with_hash(all, "0701p") is .None && with_hash(all, "0501p") is .None && with_hash(all, "") is .None
+    assert is_hash("a".repeat(64)) && !is_hash("A".repeat(64)) && !is_hash("a".repeat(63))
+}
