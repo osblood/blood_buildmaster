@@ -4,7 +4,7 @@
 
 > **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hbuildmaster` is one of them.
 
-All traffic travels over Hero's binary RPC socket (`rpc_bin.sock`) through `hero_router`—including calls to remote Heroes and builders. The service exposes no HTTP server and no JSON API.
+All traffic travels over Hero's binary RPC socket (`rpc_bin.sock`) through `hero_router`—including calls to remote Heroes and builders. It can also have [a network node of its own](03_feature_guides/08_its_own_node.md), and then works without a router for both. The service exposes no HTTP server and no JSON API.
 
 <!-- mdbooklet:image width="100%" align="center" caption="The Builds app in Hero Navigator (hnav) showing recent builds, branch and commit references, build kind, assigned builder, duration, and completion state." -->
 ![Builds overview in hnav](./img/01_builds_list.png)

@@ -20,3 +20,13 @@ docs-check: ## Verify manual chapter order and links
 
 docs-build: ## Build the manual (PDF and ebook) in strict mode
 	@$(HDOCS) build docs/blood_buildmaster_manual --strict
+
+# macOS has no OpenSSL to build with. Only the static library is taken, so that the program also runs on a Mac without Homebrew.
+.PHONY: openssl
+openssl: libs ## macOS: put OpenSSL 3 where the build of the network node finds it
+ifeq ($(shell uname -s),Darwin)
+	@from=$$(brew --prefix openssl@3 2>/dev/null); [ -e "$$from/lib/libcrypto.a" ] || { echo "OpenSSL 3 is not there: brew install openssl@3" >&2; exit 1; }; \
+	to=lib/mycelium_node/openssl; \
+	cmp -s "$$from/lib/libcrypto.a" $$to/lib/libcrypto.a || { rm -rf $$to && mkdir -p $$to/include $$to/lib && cp -RL "$$from/include/openssl" $$to/include/ && cp -L "$$from/lib/libcrypto.a" $$to/lib/; }
+endif
+gen: openssl

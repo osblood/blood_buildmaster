@@ -78,7 +78,14 @@ pub fn open_at(hero: str, service: str) -> rpcbin.Peer needs { Home, std.sys.Net
     rpcbin.Peer { r#service: service.clone(), path: far(router.path, hero, service), session: opened.rpc_session.bytes }
 }
 
+/// A session at a builder. Our own node keeps the sessions of those that it calls.
+pub fn open_to(b: buildmaster.builders.Builder) -> rpcbin.Peer needs { Home, std.sys.Net, std.sys.Fs } fails { rpcbin.Fault } {
+    if buildmaster.node.calls_itself(Home.places().data, b.hero) { return rpcbin.Peer { r#service: b.r#service.clone(), path: "${buildmaster.node.OWN_WAY}${b.hero}", session: [] } }
+    open_at(b.hero, b.r#service)?
+}
+
 pub fn close_at(peer: rpcbin.Peer) needs { Home, std.sys.Net } {
+    if peer.path.starts_with(buildmaster.node.OWN_WAY) { return }
     let _ = provide { rpcbin.Sessions.Remote(Home.places().router) } { rpcbin.Sessions.session_close(rpcbin.Bin { bytes: peer.session.clone() }) ?? false }
 }
 

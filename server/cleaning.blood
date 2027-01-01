@@ -46,7 +46,7 @@ priv fn throw_away() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Cloc
 }
 
 /// The files to download that are not on this disk any more come from the pool again.
-priv fn bring_back() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+priv fn bring_back() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } fails { rpcbin.Fault } {
     let done: Vec<str> = []
     for s in shelf(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?) {
         if s.drop.is_empty() || done.contains(s.sid) { continue }
@@ -87,7 +87,7 @@ priv fn share_rest() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Cloc
 }
 
 /// The worker, until it is told to stop.
-pub fn clean() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+pub fn clean() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } {
     let last: i64 = 0
     while (try std.tasks.sleep(std.time.millis(5000))) is .Ok(_) {
         if now().secs - last < EVERY_S { continue }

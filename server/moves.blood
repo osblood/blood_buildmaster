@@ -266,7 +266,7 @@ pub fn promoted(job: Job, repo: str, source: str, target: str, who: Pusher, alon
 pub struct Trial { pub repo: str, pub folder: str, pub commit: str, pub target: str }
 
 /// Builds and tests a commit of ours on a branch of its own, which is gone afterwards. Its builds, when all are good.
-pub fn gate(job: Job, g: Trial) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
+pub fn gate(job: Job, g: Trial) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } fails { Stopped } {
     let (repo, folder, commit) = (g.repo.clone(), g.folder.clone(), g.commit.clone())
     let kind = if is_blood(folder) { buildmaster.build.BuildKind.Blood } else if there("$folder/Cargo.toml") { buildmaster.build.BuildKind.Rust } else {
         note(job, "$repo has nothing to build")
@@ -281,7 +281,7 @@ pub fn gate(job: Job, g: Trial) -> Vec<str> needs { Home, sql.Db, store.Place, s
     match out { .Ok(all) => all, .Err(e) => fail e }
 }
 
-priv fn gate_on(job: Job, repo: str, branch: str, commit: str, kind: buildmaster.build.BuildKind) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } fails { Stopped } {
+priv fn gate_on(job: Job, repo: str, branch: str, commit: str, kind: buildmaster.build.BuildKind) -> Vec<str> needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } fails { Stopped } {
     let asked: Vec<str> = []
     for level in [buildmaster.build.BuildLevel.Build, buildmaster.build.BuildLevel.Test] {
         let b = buildmaster.build.Build { repo: repo.clone(), git_ref: branch.clone(), commit: commit.clone(), kind, level, state: .Queued, asked_by: job.sid.clone() }
@@ -306,7 +306,7 @@ priv fn gate_on(job: Job, repo: str, branch: str, commit: str, kind: buildmaster
 /// The service itself stops; [[recover_moves]] says so in the row at the next start.
 pub const STOPPING: str = "the service was stopped in the middle; what was pushed before stays: start it again"
 
-priv fn give_up(asked: Vec<str>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks } {
+priv fn give_up(asked: Vec<str>) needs { Home, sql.Db, store.Place, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } {
     for sid in asked { if (try buildmaster.build.cancel(sid)) is .Err(f) { std.sys.Stdio.eprintln("cancel $sid: ${f.text}") } }
 }
 
@@ -323,7 +323,7 @@ pub fn push(job: Job, folder: str, commit: str, branch: str) needs { Home, std.s
 }
 
 /// The worker for promotions and lock runs: one at a time, because both use the copies.
-pub fn move_things() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+pub fn move_things() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } {
     let every = std.num.parse_i64(setting(Home.places().home, "BLOOD_BUILDMASTER_LOCKS_EVERY_MIN")) ?? 0
     let last = now().secs
     while (try std.tasks.sleep(std.time.millis(700))) is .Ok(_) {

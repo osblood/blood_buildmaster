@@ -348,19 +348,52 @@ priv fn own(args: Vec<str>) -> Option<u8>
     .Some(0)
 }
 
-pub fn call(args: Vec<str>) -> u8 needs { std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+/// Does a command, wherever the build master is.
+priv fn asked(peer: rpcbin.Peer, args: Vec<str>) -> u8 needs { rpcbin.Carrier, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let code = provide {
+        buildmaster.build.BuildRows.Carried(peer), buildmaster.build.BuildApi.Carried(peer), buildmaster.builders.BuildersRows.Carried(peer),
+        buildmaster.builders.BuildersApi.Carried(peer), buildmaster.trial.TrialRows.Carried(peer), buildmaster.trial.TrialApi.Carried(peer),
+        buildmaster.tags.TagsRows.Carried(peer), buildmaster.tags.TagsApi.Carried(peer), buildmaster.promotion.PromotionRows.Carried(peer), buildmaster.promotion.PromotionApi.Carried(peer),
+        buildmaster.locks.LocksRows.Carried(peer), buildmaster.locks.LocksApi.Carried(peer), buildmaster.pool.PoolApi.Carried(peer), buildmaster.stats.StatsApi.Carried(peer),
+        buildmaster.releases.ReleasesRows.Carried(peer), buildmaster.releases.ReleasesApi.Carried(peer),
+    } { own(args)? }
+    code ?? command_line.wrong_command(NAME)
+}
+
+pub fn call(args: Vec<str>, data: str) -> u8 needs { mycelium_node.Wires, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     try {
-        let peer = command_line.connect(NAME)?
-        defer { command_line.disconnect(peer) ?? () }
-        let code = provide {
-            buildmaster.build.BuildRows.Remote(peer), buildmaster.build.BuildApi.Remote(peer), buildmaster.builders.BuildersRows.Remote(peer),
-            buildmaster.builders.BuildersApi.Remote(peer), buildmaster.trial.TrialRows.Remote(peer), buildmaster.trial.TrialApi.Remote(peer),
-            buildmaster.tags.TagsRows.Remote(peer), buildmaster.tags.TagsApi.Remote(peer), buildmaster.promotion.PromotionRows.Remote(peer), buildmaster.promotion.PromotionApi.Remote(peer),
-            buildmaster.locks.LocksRows.Remote(peer), buildmaster.locks.LocksApi.Remote(peer), buildmaster.pool.PoolApi.Remote(peer), buildmaster.stats.StatsApi.Remote(peer),
-            buildmaster.releases.ReleasesRows.Remote(peer), buildmaster.releases.ReleasesApi.Remote(peer),
-        } { own(args)? }
-        code ?? command_line.wrong_command(NAME)
+        if !args.is_empty() && args[0] == "node" { return if buildmaster.node.command(args, data)? { 0 } else { command_line.wrong_command(NAME) } }
+        if args.len() > 2 && args[0] == "at" { return call_far(args, data)? }
+        // With a node of its own it needs no router, and so neither does this.
+        let own_way = buildmaster.node.owner(data)
+        let peer = if own_way is .Some(session) { rpcbin.Peer { r#service: NAME.clone(), path: rpcbin.socket_of(NAME), session: session.clone() } } else { command_line.connect(NAME)? }
+        defer { if own_way is .None { command_line.disconnect(peer) ?? () } }
+        provide { rpcbin.Carrier.Sockets } { asked(peer, args)? }
     } catch { rpcbin.Fault { text, .. } => { std.sys.Stdio.eprintln(text); 1 } }
+}
+
+/// `at KEY ...`: the same commands at a build master somewhere else, by a small node in this program. Nothing else has to run here.
+priv fn call_far(args: Vec<str>, data: str) -> u8 needs { mycelium_node.Wires, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let key = buildmaster.node.key_of(args[1])?
+    let (node, lines) = (std.sync.Mutex.new(mycelium_node.no_state()), std.sync.Mutex.new(hero_link.no_lines()))
+    let code = try { far_with([args[i].clone() for i in 2..args.len()], key, data, node, lines)? }
+    let _ = std.sync.Mutex.into_inner(move lines)
+    let _ = std.sync.Mutex.into_inner(move node)
+    code?
+}
+priv fn far_with(args: Vec<str>, key: str, data: str, node: std.sync.Mutex<mycelium_node.State>, lines: std.sync.Mutex<hero_link.Lines>) -> u8 needs { mycelium_node.Wires, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
+    provide { mycelium_node.Node.Live(node, mycelium_node.new_bells()) } { provide { buildmaster.node.Out(lines) } { provide { buildmaster.node.Ways } {
+        let seed = buildmaster.node.client_seed(data)?
+        buildmaster.node.begin(seed, buildmaster.node.peers_of(data))?
+        scope {
+            let links = fork { mycelium_node.run_links() }
+            let names = fork { buildmaster.node.keep_names() }
+            let code = try { asked(rpcbin.Peer { r#service: NAME.clone(), path: "${buildmaster.node.OWN_WAY}$key", session: [] }, args)? }
+            std.tasks.Task.cancel(move names)
+            std.tasks.Task.cancel(move links)
+            code?
+        }
+    } } }
 }
 
 test "options are taken out of the words" {

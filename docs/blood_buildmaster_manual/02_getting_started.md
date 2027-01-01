@@ -7,7 +7,7 @@ This five-minute walkthrough shows how to open the **Builds** app in Hero Naviga
 Before following this walkthrough, confirm that:
 
 1. `hero_router` is running on your workstation or target Hero.
-2. `blood_buildmaster` is running on the local Hero (`hbuildmaster --status` exits with `0`) or on a peer Hero reachable through `hero_router`.
+2. `blood_buildmaster` is running on the local Hero (`hbuildmaster --status` exits with `0`) or on a peer Hero reachable through `hero_router`, or anywhere with [a network node of its own](03_feature_guides/08_its_own_node.md).
 3. It has at least one builder: `hbuildmaster builders` shows one that is free. None yet? See [One Master and One Builder](./03_feature_guides/02_builder_fleet_and_pool.md#one-master-and-one-builder).
 4. Your Hero identity has **admin** access on that `blood_buildmaster` if you plan to start builds, promotions, or lock updates (read-only browsing works for any authorized caller).
 
