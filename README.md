@@ -8,7 +8,7 @@ The build master in Blood: it takes a request for a build, keeps its log and its
 | a book | here, with `hdocs` |
 | a Rust repository | on a builder (`hero_builder`), chosen by the room it has |
 
-All calls go over `rpc_bin.sock`, also those to another Hero: hero_router carries them there. There is no HTTP and no JSON in this service.
+All calls go over `rpc_bin.sock`, also those to another Hero: hero_router carries them there. There is no HTTP and no JSON in this service, and no network node of its own. **How to connect, from here or from another Hero: [Connect to the Build Master](docs/blood_buildmaster_manual/03_feature_guides/08_connect.md).**
 
 ## Use
 

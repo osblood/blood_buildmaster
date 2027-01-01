@@ -30,12 +30,6 @@ priv const OWN: str = "
   builder-add NAME KEY [SERVICE]    a machine, by the key of its router (local: this Hero);
         SERVICE when it has two: hero_builder (in Rust) or blood_builder (in Blood)
   builder-remove NAME     take it off the list
-  at KEY COMMAND..     any of these at a build master elsewhere, by the key of its node; nothing else has to run here
-  node                 our own node in the network: its key, and who may call it without a router
-        node on|off   node allow KEY [NAME] (read)   node allow-admin KEY [NAME] (do all)
-        node deny KEY   node direct KEY (our node calls this builder; it must let our key in)   node no-direct KEY
-        node client (the key of `at` here, for the list of the other one)
-        node peer ADDRESS   node no-peer ADDRESS
   builder-setup NAME      what a builder (in Blood) has and lacks;  builder-install NAME: bring what is missing
   builder-blood NAME [VERSION [SHA256]]   the versions of Blood there, or bring one; the builder stays as it is
         builder-blood-remove NAME VERSION
@@ -80,8 +74,7 @@ priv fn in_transaction(m: rpcbin.Method) -> bool {
 }
 
 /// What runs for each call. A call that writes is one transaction: all of it, or nothing.
-/// `owner`: the session of the command line here, when we have a node of our own.
-priv layer App(methods: Vec<rpcbin.Method>, owner: Option<Vec<u8>>): rpcbin.Handler needs { Home, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } {
+priv layer App(methods: Vec<rpcbin.Method>): rpcbin.Handler needs { Home, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     fn run(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> fails { rpcbin.Fault, rpcbin.Malformed } {
         may_call(methods[index], who)?
         if !in_transaction(methods[index]) { return answer(index, who, params)? }
@@ -92,13 +85,10 @@ priv layer App(methods: Vec<rpcbin.Method>, owner: Option<Vec<u8>>): rpcbin.Hand
         }
     }
     fn follow(index: u64, who: rpcbin.SessionInfo, query: rpcbin.Query) -> rpcbin.Follow fails { rpcbin.Fault, rpcbin.Malformed } { rpcbin.no_stream()? }
-    fn own_session(session: Vec<u8>) -> Option<rpcbin.SessionInfo> fails { rpcbin.Fault } {
-        if owner is .Some(o) && hero_link.is_same(session, o) { .Some(buildmaster.node.owner_info(session)) } else { .None }
-    }
 }
 
 /// Every domain with the layer that does its work: `Rows.Stored` is made by `oschema`, `Api.Live` is ours.
-priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { Home, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, rpcbin.Carrier } fails { rpcbin.Fault, rpcbin.Malformed } {
+priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> needs { Home, sql.Db, store.Place, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault, rpcbin.Malformed } {
     provide { rpcbin.Caller.Is(who) } {
         provide {
             buildmaster.build.BuildRows.Stored, buildmaster.build.BuildApi.Live,
@@ -115,11 +105,11 @@ priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> 
 }
 
 priv fn listen(server: rpcbin.Server, watch: std.sys.SignalWatcher) -> u8
-    needs { std.os.Libc, Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks, std.sys.Random, rpcbin.Carrier }
+    needs { std.os.Libc, Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
 {
     let bus = rpcbin.Bus.new()
     defer rpcbin.Bus.close(move bus)
-    provide { App(server.methods, buildmaster.node.owner(Home.places().data)) } { rpcbin.serve_until_told(server, bus, watch) }
+    provide { App(server.methods) } { rpcbin.serve_until_told(server, bus, watch) }
 }
 
 /// Ends the program that a build runs here, and the next one if it just began that, until its worker has stopped.
@@ -133,32 +123,9 @@ priv fn stop_all(stopping: std.sync.Atomic<bool>) needs { Home, sql.Db, store.Pl
     }
 }
 
-/// Answers others over our own node, when it is on.
-priv fn be_reachable(commit: Vec<u8>) needs { mycelium_node.Node, mycelium_node.Wires, hero_link.Door, rpcbin.Carrier, Home, sql.Db, store.Place, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
-    let offer = hero_link.Offer { r#service: NAME, commit: commit.clone(), methods: rpc_methods(NAME) }
-    provide { App(offer.methods, .None) } { buildmaster.node.serve(offer, Home.places().data) }
-}
-
-/// Our own node is there for all that runs here; it does nothing while it is off.
-priv fn run(server: rpcbin.Server) -> u8 needs { std.os.Libc, Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Dns, std.sys.Random, mycelium_node.Wires, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } fails { rpcbin.Fault } {
-    let (node, guests, lines) = (std.sync.Mutex.new(mycelium_node.no_state()), std.sync.Mutex.new(hero_link.nothing_open()), std.sync.Mutex.new(hero_link.no_lines()))
-    let code = try { run_with(server, node, guests, lines)? }
-    let _ = std.sync.Mutex.into_inner(move lines)
-    let _ = std.sync.Mutex.into_inner(move guests)
-    let _ = std.sync.Mutex.into_inner(move node)
-    code?
-}
-
-/// A layer takes a lock only as a parameter of the function around it.
-priv fn run_with(server: rpcbin.Server, node: std.sync.Mutex<mycelium_node.State>, guests: std.sync.Mutex<hero_link.Guests>, lines: std.sync.Mutex<hero_link.Lines>) -> u8 needs { std.os.Libc, Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Dns, std.sys.Random, mycelium_node.Wires, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks } fails { rpcbin.Fault } {
-    provide { mycelium_node.Node.Live(node, mycelium_node.new_bells()), buildmaster.node.Door(Home.places().data, guests) } {
-        provide { buildmaster.node.Out(lines) } { provide { buildmaster.node.Ways } { work(server) catch { std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" }, rpcbin.Fault { status, code, text, data } => fail rpcbin.Fault { status, code, text, data } } } }
-    }
-}
-
 /// The server, with its workers: this machine, the builders, the trials, and the one that brings the rows to the disk.
-priv fn work(server: rpcbin.Server) -> u8
-    needs { std.os.Libc, Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks, std.sys.Random, std.sys.Dns, rpcbin.Carrier, mycelium_node.Node, hero_link.Door, mycelium_node.Wires }
+priv fn run(server: rpcbin.Server) -> u8
+    needs { std.os.Libc, Home, sql.Db, sql.sqlite.Sqlite, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.sys.Stdio, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, rpcbin.Fault }
 {
     recover()?
@@ -175,7 +142,6 @@ priv fn work(server: rpcbin.Server) -> u8
         let trials = fork { buildmaster.trial.work() }
         let moves = fork { move_things() }
         let cleaning = fork { clean() }
-        let reached = fork { be_reachable(server.commit) }
         let watching = fork { buildmaster.releases.watch() }
         let code = listen(server, watch)
         // What runs here ends with us, and begins again at the next start.
@@ -189,7 +155,6 @@ priv fn work(server: rpcbin.Server) -> u8
         std.tasks.Task.cancel(move trials)
         std.tasks.Task.cancel(move moves)
         std.tasks.Task.cancel(move watching)
-        std.tasks.Task.cancel(move reached)
         std.tasks.Task.cancel(move cleaning)
         std.tasks.Task.cancel(move disk)
         code
@@ -198,14 +163,12 @@ priv fn work(server: rpcbin.Server) -> u8
     code
 }
 
-priv fn data_of() -> str needs { std.sys.Env } { "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? ""}/hero/var"}/$NAME" }
-
 /// `--server`: opens the rows and serves until it is told to stop.
 priv fn serve(about: command_line.About) -> u8
-    needs { std.os.Libc, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks, std.sys.Dns, mycelium_node.Wires }
+    needs { std.os.Libc, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
 {
     let home = std.sys.Env.var("HOME") ?? ""
-    let folder = data_of()
+    let folder = "${std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"}/$NAME"
     let file = "$folder/$NAME.sqlite"
     let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
     let far_pool = setting(home, "BLOOD_BUILDMASTER_FAR_POOL")
@@ -239,6 +202,6 @@ pub fn main() -> u8 {
         let about = about(provide { Inside } { carried() })
         // First the standard commands: none of them opens the rows or makes a file.
         if command_line.standard(about, args) is .Some(code) { return code }
-        if args == ["--server"] { provide { std.sys.Signals.Live, mycelium_node.Wires } { serve(about) } } else { provide { mycelium_node.Wires } { call(args, data_of()) } }
+        if args == ["--server"] { provide { std.sys.Signals.Live } { serve(about) } } else { call(args) }
     }
 }

@@ -7,9 +7,6 @@ Package {
     deps: [
         Dep { name: "rpcbin" },
         Dep { name: "command_line" },
-        Dep { name: "hero_link" },
-        // The own node of the build master.
-        Dep { name: "mycelium_node", caps: [.Net, .Clock], allow_ffi: true },
         Dep { name: "builder" },
         Dep { name: "own_builder" },
         Dep { name: "sal" },
