@@ -144,11 +144,13 @@ priv fn files_of(r: builder.BuildResult, pool: str) -> Vec<buildmaster.build.Bui
     } for a in r.artifacts]
 }
 
-/// The pool that our router finds the files in. A builder of this same Hero says it itself; one elsewhere may call it by another name than we do.
-pub fn pool_of(said: Vec<builder.PlatformReport>, is_here: bool, far: str) -> str {
-    if !is_here { return far.clone() }
-    for p in said { if !p.pool.is_empty() { return p.pool.clone() } }
-    "hero_builds"
+/// The pools where our router can find the files, the likely one first. A builder says which it publishes to; one elsewhere may call it by another name than we do.
+pub fn pools_of(said: Vec<builder.PlatformReport>, is_here: bool, far: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in said { if !p.pool.is_empty() && !out.contains(p.pool) { out.push(p.pool.clone()) } }
+    let other = if is_here { "hero_builds" } else { far.clone() }
+    if !out.contains(other) { out.push(other) }
+    out
 }
 
 /// One `drop_read`.
@@ -176,11 +178,23 @@ priv fn from_pool(pool: str, drop: str, to: str) needs { Home, std.sys.Net, std.
     }
 }
 
+/// The same, from the first of these pools that has it. Gives which one that was.
+priv fn from_pools(pools: Vec<str>, drop: str, to: str) -> str needs { Home, std.sys.Net, std.sys.Fs } fails { rpcbin.Fault, std.sys.IoError } {
+    let why: Vec<str> = []
+    for pool in pools {
+        let missed: Option<str> = .None
+        from_pool(pool, drop, to) catch { rpcbin.Fault { text, .. } => { missed = .Some(text.clone()) }, std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path } }
+        if missed is .Some(text) { why.push("$pool: $text") } else { return pool.clone() }
+    }
+    fail rpcbin.Fault { status: 8, code: -32058, text: std.text.join(why, "; ") }
+}
+
 /// The name of a program without its platform.
 pub fn plain_name(f: buildmaster.build.BuiltFile) -> str { let end = "-${f.platform}"; if f.name.ends_with(end) { f.name[0..f.name.len() - end.len()].clone() } else { f.name.clone() } }
 
 /// Brings the files of a build here, so that they can be read and tried like those of a book.
-pub fn brought(b: buildmaster.build.Build, files: Vec<buildmaster.build.BuiltFile>) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Net, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
+/// `pools`: where they can be, for a file that does not say it, or says it wrong.
+pub fn brought(b: buildmaster.build.Build, files: Vec<buildmaster.build.BuiltFile>, pools: Vec<str>) -> Vec<buildmaster.build.BuiltFile> needs { Home, std.sys.Net, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
     let folder = Home.places().files_of(b.sid ?? "")
     try { with_timeout(std.time.millis(15 * PATIENCE_MS)) {
         let out: Vec<buildmaster.build.BuiltFile> = []
@@ -194,7 +208,9 @@ pub fn brought(b: buildmaster.build.Build, files: Vec<buildmaster.build.BuiltFil
             if b.kind == .Blood { x.name = plain_name(f) }
             let .Some(drop) = f.drop.clone() else { fail rpcbin.Fault { status: 1, code: -32603, text: "${f.name} is not in the pool" } }
             let to = "$folder/${x.name}"
-            from_pool(f.pool ?? "", drop, "$to.part")?
+            let places: Vec<str> = if f.pool is .Some(own) && !pools.contains(own) { [own.clone()] } else { [] }
+            for pool in pools { places.push(pool.clone()) }
+            x.pool = .Some(from_pools(places, drop, "$to.part")?)
             // A program is packed there; a bundle is not.
             let ended = said("/", ["sh", "-c", "case $$(head -c4 \"$$1\" | od -An -tx1 | tr -d ' ') in 28b52ffd) zstd -dqf -o \"$$2\" -- \"$$1\" && mv -f -- \"$$1\" \"$$3\" ;; *) mv -f -- \"$$1\" \"$$2\" ;; esac && chmod 755 \"$$2\" && echo ok", "sh", "$to.part", to.clone(), "$packed/${x.name}.zst"])
             let sum = said(folder, ["sha256sum", "--", x.name.clone()])
@@ -256,7 +272,7 @@ priv fn lost(b: buildmaster.build.Build, why: str) needs { sql.Db, store.Place, 
 }
 
 /// Brings one running build up to date. `silent`: since when its builder does not answer.
-priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks } fails { rpcbin.Fault } {
+priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Home, sql.Db, store.Place, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { rpcbin.Fault } {
     let sid = b.sid ?? ""
     let p = Home.places()
     let x = b.clone()
@@ -284,11 +300,13 @@ priv fn visit(b: buildmaster.build.Build, mut silent: Map<str, i64>) needs { Hom
     } catch { std.sys.IoError { kind, path } => fail rpcbin.Fault { status: 1, code: -32603, text: "$path: $kind" } }
     if !r.done || !chunk.done { let _ = silent.remove(sid); return }
     // Its files are with it before it is done. The pool may still copy them.
-    let files = files_of(r, pool_of(if r.build is .Some(made) { made.platform_reports ?? [] } else { [] }, found[0].hero == LOCAL, p.far_pool))
+    let pools = pools_of(if r.build is .Some(made) { made.platform_reports ?? [] } else { [] }, found[0].hero == LOCAL, p.far_pool)
+    let files = files_of(r, pools[0])
     if r.job.status == .Succeeded && b.level == .Build {
-        match (try brought(b, files)) {
+        match (try brought(b, files, pools)) {
             .Ok(here) => files = here,
             .Err(f) => {
+                if !silent.contains(sid) { std.sys.Stdio.eprintln("build $sid is ready on ${b.builder}, but its files do not come yet: ${f.text}") }
                 let since = silent.lookup(sid) ?? now().secs
                 silent.insert(sid.clone(), since)
                 if now().secs - since < GONE_AFTER_S { return }
@@ -396,9 +414,11 @@ test "a program is known by its name, without its platform" {
     assert plain_name(f) == "x-web-dist.tar.gz"
 }
 
-test "the files of a builder on this Hero come from the pool that it names" {
+test "the files of a builder come from the pool that it names, and else from the usual one" {
     let said: Vec<builder.PlatformReport> = []
-    assert pool_of(said, true, "far") == "hero_builds" && pool_of(said, false, "far") == "far"
-    said.push(builder.PlatformReport { platform: "linux-x86_64", pool: "ours" })
-    assert pool_of(said, true, "far") == "ours" && pool_of(said, false, "far") == "far"
+    let (here, far): (Vec<str>, Vec<str>) = (["hero_builds"], ["far"])
+    assert pools_of(said, true, "far") == here && pools_of(said, false, "far") == far
+    for _ in 0..2 { said.push(builder.PlatformReport { platform: "linux-x86_64", pool: "ours" }) }
+    let (here, far): (Vec<str>, Vec<str>) = (["ours", "hero_builds"], ["ours", "far"])
+    assert pools_of(said, true, "far") == here && pools_of(said, false, "far") == far
 }
