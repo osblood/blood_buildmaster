@@ -78,10 +78,10 @@ hbuildmaster fetch 0101 book.pdf ./book.pdf
 
 ### Automatic Retention Policy
 
-To keep disk usage bounded while preserving recent history for debugging, Blood Buildmaster retains per `(repo, branch, kind)`:
+To keep disk usage bounded while preserving recent history for debugging, Blood Buildmaster keeps every build for **7 days**. Older ones stay when they are:
 
-- The **5 newest successful (`done`) builds**, and
-- The **5 newest non-successful (`failed` or `cancelled`) builds**.
+- one of the **2 newest good builds**, or of the **2 newest others**, of the same repository, branch, kind and level,
+- of the newest commit of a watched branch, offered for download, or kept by name (`hbuildmaster keep`).
 
 Older build folders and their artifacts are pruned automatically, while their summary metrics remain in 90-day statistics (`stats`). You can also remove any finished build manually with `hbuildmaster remove <sid>` or the **Remove** button in `hnav`.
 
