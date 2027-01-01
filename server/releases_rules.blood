@@ -1,0 +1,15 @@
+/// The rules of `releases` that its schema cannot say.
+namespace buildmaster.releases
+
+/// `owner`, or `owner/name`.
+pub fn is_watchable(s: str) -> bool { buildmaster.is_repo(s) || (!s.contains("/") && buildmaster.is_repo("$s/x")) }
+
+impl store.Rules for Head {}
+impl store.Rules for Watched {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x.name = x.name.trim().clone()
+        if !is_watchable(x.name) { fail store.refused("name: an account of the Forge, or `owner/name` of one repository") }
+        for p in x.also { if !buildmaster.is_one_of(p, buildmaster.BLOOD_PLATFORMS) { fail store.refused("also: of ${std.text.join([b.clone() for b in buildmaster.BLOOD_PLATFORMS], " and ")}") } }
+        for b in x.branches { if buildmaster.channel_at(b) == buildmaster.CHANNELS.len() { fail store.refused("branches: of development, integration and main") } }
+    }
+}

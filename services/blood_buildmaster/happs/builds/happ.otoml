@@ -3,7 +3,7 @@ format = "hero.happ/1"
 name   = "builds"
 id     = "hero.blood_builds"
 title  = "Builds"
-line   = "Have a Blood or Rust program built, follow its log, move it to the next branch, and see which builders are free."
+line   = "See what each branch has, get the newest programs, have one built, move it to the next branch, and see which builders are free."
 stage  = "test"
 entry  = "views/main.hview"
 icon   = "wrench"
@@ -13,7 +13,7 @@ tick   = true
 
 [needs]
 services   = ["blood_buildmaster"]
-rpc        = ["blood_buildmaster.build.*", "blood_buildmaster.builders.*", "blood_buildmaster.tags.tag_list", "blood_buildmaster.tags.tag_build", "blood_buildmaster.stats.stats_summary", "blood_buildmaster.promotion.*", "blood_buildmaster.locks.*"]
+rpc        = ["blood_buildmaster.build.*", "blood_buildmaster.builders.*", "blood_buildmaster.releases.*", "blood_buildmaster.tags.tag_list", "blood_buildmaster.tags.tag_build", "blood_buildmaster.stats.stats_summary", "blood_buildmaster.promotion.*", "blood_buildmaster.locks.*"]
 streams    = []
 flows      = []
 store_mb   = 1

@@ -1,0 +1,119 @@
+/// The domain `vfs`, the shared interface of a Hero for files: the programs of each branch, only to read. A door of
+/// hero_proxy shows it to `curl`, browsers and WebDAV.
+namespace buildmaster.vfs
+
+/// One `file_read`.
+priv const MOST_BYTES: u64 = 1_000_000
+priv const MOST_ITEMS: u64 = 1000
+
+// In the order in which the schema of a method names its errors.
+priv fn not_there(what: str) -> rpcbin.Fault { rpcbin.declared(0, "there is no `$what`", .None) }
+priv fn only_reads(at: u64) -> rpcbin.Fault { rpcbin.declared(at, "these files are only to read", .None) }
+
+/// Who may see the programs of a repository that is not public.
+priv fn is_ours() -> bool needs { rpcbin.Caller } { let w = rpcbin.Caller.who(); w.box || w.admin }
+
+/// The files that this caller may see. A repository of which we do not know that it is public is not there for a stranger.
+priv fn files() -> Vec<buildmaster.File> needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place } fails { rpcbin.Fault } {
+    let all = buildmaster.shelf(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?)
+    if !is_ours() { let open = buildmaster.releases.public_repos()?; all.retain() { s => open.contains(s.repo) } }
+    buildmaster.files_of_shelf(all, buildmaster.Home.places().address)
+}
+
+priv fn full(drive: str, path: str) -> str { if path.is_empty() { drive.clone() } else { "$drive/$path" } }
+
+priv fn entry(name: str, file: Option<buildmaster.File>, made: i64) -> VfsEntry {
+    let e = VfsEntry { name: name.clone(), kind: .Dir, modified: rpcbin.Time { secs: made } }
+    if file is .Some(f) {
+        e.kind = .File
+        e.size = f.size()
+        e.etag = f.version()
+        e.mime = .Some(match f.leaf { .Text(_) => "text/plain; charset=utf-8", .Packed(_) => "application/zstd", .Program(s) => if s.name.ends_with(".gz") { "application/gzip" } else { "application/octet-stream" } })
+    }
+    e
+}
+
+priv fn drive_of(name: str) -> VfsInfo { VfsInfo { id: name.clone(), name: name.clone(), description: .Some(if name == buildmaster.LATEST { "The newest programs of all repositories" } else { "The programs of $name" }) } }
+
+/// The file of a build on this disk. `packed`: as zstd.
+priv fn on_disk(s: buildmaster.Served, packed: bool) -> str needs { buildmaster.Home } {
+    let p = buildmaster.Home.places()
+    if packed { "${p.packed_of(s.sid)}/${s.file}.zst" } else { "${p.files_of(s.sid)}/${s.file}" }
+}
+
+/// The version that a download began with, when a newer one has come since. It is there as long as its build.
+priv fn earlier(now: buildmaster.File, version: str) -> Option<str> needs { buildmaster.Home, sql.Db, store.Place } fails { rpcbin.Fault } {
+    let (s, packed) = match now.leaf { .Program(s) => (s.clone(), false), .Packed(s) => (s.clone(), true), .Text(_) => return .None }
+    for b in store.having<buildmaster.build.Build>([store.word_cell("repo", s.repo), store.word_cell("state", "done")])? {
+        for x in buildmaster.shelf([b.clone()]) {
+            if x.name == s.name && x.platform == s.platform && x.branch == s.branch && (if packed { "${x.sha}-zst" } else { x.sha }) == version { return .Some(on_disk(x, packed)) }
+        }
+    }
+    .None
+}
+
+pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place, std.sys.Fs } {
+    fn vfs_list(after: std.Option<str>) -> VfsPage fails { rpcbin.Fault } {
+        let from_ = after ?? ""
+        VfsPage { items: [drive_of(i.0) for i in buildmaster.listed_in(files()?, "") if i.0 > from_] }
+    }
+    fn vfs_get(vfs: str) -> VfsInfo fails { rpcbin.Fault } {
+        if vfs.contains("/") || buildmaster.listed_in(files()?, vfs).is_empty() { fail not_there(vfs) }
+        drive_of(vfs)
+    }
+    fn dir_list(req: DirListReq) -> VfsEntries fails { rpcbin.Fault } {
+        let at = full(req.vfs, req.path)
+        let all = buildmaster.listed_in(files()?, at)
+        if all.is_empty() { fail not_there(at) }
+        let after = (req.after ?? "").clone()
+        all.retain() { i => i.0 > after }
+        let next: Option<str> = .None
+        if all.len() > MOST_ITEMS { all.truncate(MOST_ITEMS); next = .Some(all[MOST_ITEMS - 1].0.clone()) }
+        VfsEntries { items: [entry(i.0, i.1, i.2) for i in all], next }
+    }
+    fn entry_get(req: VfsPath) -> VfsEntry fails { rpcbin.Fault } {
+        let at = full(req.vfs, req.path)
+        let all = files()?
+        let parts = req.path.split("/")
+        let name = parts[parts.len() - 1].clone()
+        for f in all { if f.path == at { return entry(name, .Some(f.clone()), f.made) } }
+        let newest: i64 = 0
+        let within = buildmaster.listed_in(all, at)
+        if within.is_empty() { fail not_there(at) }
+        for i in within { newest = std.num.max(newest, i.2) }
+        entry(name, .None, newest)
+    }
+    fn file_read(req: FileReadReq) -> rpcbin.Bin fails { rpcbin.Fault } {
+        let at = full(req.vfs, req.path)
+        let size = std.num.min(req.size.to_u64(), MOST_BYTES)
+        for f in files()? {
+            if f.path != at { continue }
+            let same = f.version() == req.etag
+            if f.leaf is .Text(t) && same {
+                let bytes = std.bytes.of_str(t)
+                let from_ = std.num.min(req.offset, bytes.len())
+                return rpcbin.Bin { bytes: bytes.slice(from_, std.num.min(from_ + size, bytes.len())) }
+            }
+            let file: Option<str> = if !same { earlier(f, req.etag)? } else { match f.leaf { .Program(s) => .Some(on_disk(s, false)), .Packed(s) => .Some(on_disk(s, true)), .Text(_) => .None } }
+            let .Some(where) = file else { fail rpcbin.declared(2, "`$at` is another version now", .None) }
+            return rpcbin.Bin { bytes: buildmaster.build.part_of(where, req.offset, size)?.0 }
+        }
+        fail not_there(at)
+    }
+    fn file_put(req: FilePutReq) -> VfsEntry fails { rpcbin.Fault } { fail only_reads(1) }
+    fn upload_open(req: VfsChangeReq) -> VfsUpload fails { rpcbin.Fault } { fail only_reads(1) }
+    fn upload_write(req: UploadWriteReq) -> VfsUpload fails { rpcbin.Fault } { fail only_reads(0) }
+    fn upload_commit(req: UploadCommitReq) -> VfsEntry fails { rpcbin.Fault } { fail only_reads(1) }
+    fn upload_abort(upload: str) -> bool fails { rpcbin.Fault } { false }
+    fn dir_create(req: VfsPath) -> VfsEntry fails { rpcbin.Fault } { fail only_reads(1) }
+    fn path_move(req: VfsMoveReq) -> VfsEntry fails { rpcbin.Fault } { fail only_reads(1) }
+    fn path_copy(req: VfsMoveReq) -> VfsEntry fails { rpcbin.Fault } { fail only_reads(1) }
+    fn path_delete(req: VfsChangeReq) -> bool fails { rpcbin.Fault } { fail only_reads(1) }
+    fn lock_take(req: LockTakeReq) -> VfsLock fails { rpcbin.Fault } { fail only_reads(1) }
+    fn lock_renew(req: LockRenewReq) -> VfsLock fails { rpcbin.Fault } { fail only_reads(0) }
+    fn lock_release(lock: str) -> bool fails { rpcbin.Fault } { false }
+    // `vfs_list` says that these features are not here.
+    fn file_blocks(req: FileBlocksReq) -> VfsFileBlocks fails { rpcbin.Fault } { fail only_reads(3) }
+    fn upload_blocks(req: UploadBlocksReq) -> std.Vec<VfsBlock> fails { rpcbin.Fault } { fail only_reads(1) }
+    fn change_list(req: ChangeListReq) -> VfsChanges fails { rpcbin.Fault } { fail only_reads(1) }
+}

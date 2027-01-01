@@ -44,6 +44,15 @@ Every capability of Blood Buildmaster is accessible through the `hbuildmaster` c
 | `hbuildmaster stats [HOURS]` | Print build counts, failures, and p50/p95 durations (default `24`, max `2160`) |
 <!-- mdbooklet:avoid-break-end -->
 
+### Automatic Builds and Downloads
+
+| Command | Description |
+|---|---|
+| `hbuildmaster watch [NAME] [--branch NAME] [--no-tests]` | Show what is built by itself; with `NAME` watch an account or `owner/name` too |
+| `hbuildmaster unwatch NAME` | Stop watching |
+| `hbuildmaster branches [REPO]` | The newest commit of each branch, and how its build and tests went |
+| `hbuildmaster programs [BRANCH]` | The programs to download, and the command for it |
+
 ### Standard Service Lifecycle Flags
 
 Like every Hero one-binary Blood service, `blood_buildmaster` supports standard daemon controls:
@@ -75,6 +84,7 @@ Blood Buildmaster reads its operational settings through `lab secrets get` at st
 | `BLOOD_BUILDMASTER_PUSH_EMAIL` | For live moves | Git committer email used on signed promotion and lock-update commits |
 | `BLOOD_BUILDMASTER_LOCKS_EVERY_MIN` | Optional | Interval in minutes for automatic lock updates on `locks`-tagged repositories (unset = disabled) |
 | `BLOOD_BUILDMASTER_POOL_HERO` | Optional | 64-hex router key hosting the drop pool (default = local `hero_router`) |
+| `BLOOD_BUILDMASTER_ADDRESS` | For downloads | The public address of the programs, such as `https://builds.twin.tf`. Without it there is no `install.sh` |
 | `BLOOD_BUILDMASTER_FAR_POOL` | Optional | Local router alias for the remote builders' drop pool (default `hero_builds`) |
 <!-- mdbooklet:avoid-break-end -->
 

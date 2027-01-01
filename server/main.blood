@@ -18,6 +18,12 @@ priv const OWN: str = "
   fetch SID NAME TO    save a file of a build
   try SID SCRIPT       run SCRIPT in a new container, with the files in /build
         --image NAME (ubuntu:24.04)
+  watch [NAME]         what is built by itself at each new commit; with NAME also that: an account of the
+        Forge, or owner/name.  --no-tests (only build)   --branch NAME (only that one)
+        --also macos-arm64 (build for that too; - for no more)
+  unwatch NAME         no more
+  branches [REPO]      the newest commit of each branch, and how its builds went
+  programs [BRANCH]    the programs to download, and where
   builders             the machines that build, asked now
   builder-add NAME KEY [SERVICE]    a machine, by the key of its router (local: this Hero);
         SERVICE when it has two: hero_builder (in Rust) or blood_builder (in Blood)
@@ -48,7 +54,7 @@ priv fn about(carried: rpcbin.Carried) -> command_line.About { command_line.Abou
 priv fn short(full: str) -> str { let parts = full.split("/"); if parts.len() == 3 { "${parts[1]}/${parts[2]}" } else { "" } }
 
 /// Rows that only the workers write, and what would write rows past our rules.
-priv const CLOSED: [str; 7] = ["stats/build_stat_set", "build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed", "promotion/promotion_set", "locks/lock_run_set"]
+priv const CLOSED: [str; 9] = ["stats/build_stat_set", "build/build_set", "build/build_delete", "trial/trial_set", "build/build_seed", "promotion/promotion_set", "locks/lock_run_set", "releases/head_set", "releases/head_delete"]
 
 /// Reading is for everybody whom the router lets in. A build runs the code of others on this machine, so asking for one is for an admin.
 priv fn may_call(m: rpcbin.Method, who: rpcbin.SessionInfo) fails { rpcbin.Fault } {
@@ -87,6 +93,7 @@ priv fn answer(index: u64, who: rpcbin.SessionInfo, params: Vec<u8>) -> Vec<u8> 
             buildmaster.promotion.PromotionRows.Stored, buildmaster.promotion.PromotionApi.Live,
             buildmaster.locks.LocksRows.Stored, buildmaster.locks.LocksApi.Live,
             buildmaster.pool.PoolApi.Live,
+            buildmaster.releases.ReleasesRows.Stored, buildmaster.releases.ReleasesApi.Live, buildmaster.vfs.VfsApi.Live,
             buildmaster.stats.StatsRows.Stored, buildmaster.stats.StatsApi.Live,
         } { rpc_dispatch(index, who, params)? }
     }
@@ -129,6 +136,8 @@ priv fn run(server: rpcbin.Server) -> u8
         let far = fork { follow() }
         let trials = fork { buildmaster.trial.work() }
         let moves = fork { move_things() }
+        let cleaning = fork { clean() }
+        let watching = fork { buildmaster.releases.watch() }
         let code = listen(server, watch)
         // What runs here ends with us, and begins again at the next start.
         std.sync.Atomic.store(stopping, true, .Release)
@@ -140,6 +149,8 @@ priv fn run(server: rpcbin.Server) -> u8
         std.tasks.Task.cancel(move far)
         std.tasks.Task.cancel(move trials)
         std.tasks.Task.cancel(move moves)
+        std.tasks.Task.cancel(move watching)
+        std.tasks.Task.cancel(move cleaning)
         std.tasks.Task.cancel(move disk)
         code
     }
@@ -156,7 +167,7 @@ priv fn serve(about: command_line.About) -> u8
     let file = "$folder/$NAME.sqlite"
     let server = rpcbin.Server { path: rpcbin.socket_of(NAME), router: rpcbin.router(), service: NAME, version: VERSION, commit: about.commit_bytes(), methods: rpc_methods(NAME), carried: about.carried.clone() }
     let far_pool = setting(home, "BLOOD_BUILDMASTER_FAR_POOL")
-    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0", pool_hero: setting(home, "BLOOD_BUILDMASTER_POOL_HERO"), far_pool: if far_pool.is_empty() { "hero_builds" } else { far_pool } }
+    let places = Places { data: folder.clone(), home, user: std.sys.Env.var("USER") ?? "builder", router: rpcbin.router(), trial_hero: setting(home, "BLOOD_BUILDMASTER_TRIAL_HERO"), build_image: setting(home, "BLOOD_BUILDMASTER_BUILD_IMAGE"), is_root: said("/", ["id", "-u"]) == "0", pool_hero: setting(home, "BLOOD_BUILDMASTER_POOL_HERO"), far_pool: if far_pool.is_empty() { "hero_builds" } else { far_pool }, address: setting(home, "BLOOD_BUILDMASTER_ADDRESS") }
     try {
         std.sys.Fs.make_dir_all("$folder/builds")?
         provide { sql.sqlite.Open(file, readers: 4), store.Place.Is(NAME, 0), Home.At(places) } {
@@ -168,6 +179,7 @@ priv fn serve(about: command_line.About) -> u8
             buildmaster.promotion.open_rows()?
             buildmaster.locks.open_rows()?
             buildmaster.stats.open_rows()?
+            buildmaster.releases.open_rows()?
             run(server)?
         }
     } catch {

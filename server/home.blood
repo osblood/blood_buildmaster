@@ -17,11 +17,15 @@ pub struct Places {
     pub pool_hero: str = "",
     /// What our own router calls the pool that builders on other machines leave their files in.
     pub far_pool: str = "hero_builds",
+    /// Where the programs are for everybody, `https://...` without a / at the end, or "".
+    pub address: str = "",
 }
 
 pub fn Places.folder_of(p: Places, build_sid: str) -> str { "${p.data}/builds/$build_sid" }
 pub fn Places.log_of(p: Places, build_sid: str) -> str { "${p.folder_of(build_sid)}/log" }
 pub fn Places.files_of(p: Places, build_sid: str) -> str { "${p.folder_of(build_sid)}/files" }
+/// The same files as zstd, each as <name>.zst.
+pub fn Places.packed_of(p: Places, build_sid: str) -> str { "${p.folder_of(build_sid)}/packed" }
 
 pub shareable service Home { fn places() -> Places }
 pub layer Home.At(p: Places): Home { fn places() -> Places { p.clone() } }

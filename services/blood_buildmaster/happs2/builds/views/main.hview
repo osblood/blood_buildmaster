@@ -1,4 +1,4 @@
-# Builds: what was built, what moved to the next branch, the lock files, the machines that build, and how the builds went.
+# Builds: what the branches have, the programs to download, what was built, what moved to the next branch, the lock files, the machines that build, and how the builds went.
 view main "Builds"
 
 use blood_buildmaster.build
@@ -7,6 +7,7 @@ use blood_buildmaster.tags
 use blood_buildmaster.stats
 use blood_buildmaster.promotion
 use blood_buildmaster.locks
+use blood_buildmaster.releases
 
 state tab: string = "builds" route
 # The form for a new build. `what` is "repo", or "group" for all repositories with a tag.
@@ -34,6 +35,11 @@ state n_name: string = ""
 state n_here: string = "here"
 state n_key: string = ""
 state n_service: string = "blood_builder"
+# What is built by itself.
+state watching: bool = false
+state w_name: string = ""
+state w_tests: bool = true
+state p_branch: string = "development"
 
 query builds = blood_buildmaster.build.build_search(req={limit=200})
     when tab == "builds" or asking or moving != ""
@@ -48,6 +54,16 @@ query groups = blood_buildmaster.tags.tag_list()
 query numbers = blood_buildmaster.stats.stats_summary(req={hours=int(hours)})
     when tab == "numbers"
 
+query branches = blood_buildmaster.releases.branches_state()
+    when tab == "repos"
+    refresh every 10s
+query watched = blood_buildmaster.releases.watched_list_full()
+    when tab == "repos" or watching
+    refresh every 10s
+query files = blood_buildmaster.releases.programs_list(branch=p_branch)
+    when tab == "programs"
+    refresh every 30s
+
 query moves = blood_buildmaster.promotion.promotion_list_full()
     when tab == "promotions"
     refresh every 5s
@@ -58,10 +74,17 @@ query updates = blood_buildmaster.locks.lock_run_list_full()
 let rows = builds.?value.orValue([])
 let builders = list.?value.orValue([])
 let states = machines.?value.orValue([])
+let heads = branches.?value.orValue([])
+let watches = watched.?value.orValue([])
+let programs = files.?value.?programs.orValue([])
+let address = files.?value.?address.orValue("")
+let install = "curl -fsSL " + address + "/latest/install.sh | sh -s -- " + (p_branch == "development" ? "" : "--branch " + p_branch + " ") + "hnav"
 let tags = groups.?value.orValue([])
 let known = (tags.map(t, t.repos).flatten() + rows.map(b, b.repo)).distinct()
 
 fn word_of(s: string) -> string = s == "done" ? "Done" : (s == "failed" ? "Failed" : (s == "running" ? "Running" : (s == "queued" ? "Waiting" : (s == "checking" ? "Checking" : "Stopped"))))
+fn tone_of(s: string) -> string = s == "done" ? "success" : (s == "failed" ? "danger" : (s == "running" ? "warning" : "neutral"))
+fn size_of(b: int) -> string = b >= 1048576 ? string(b / 1048576) + " MB" : string(b / 1024 + 1) + " KB"
 fn took(s: int) -> string = s < 60 ? string(s) + " s" : string(s / 60) + " min " + string(s % 60) + " s"
 
 action ask = call blood_buildmaster.build.build_start(req={repo=f_repo.trim(), git_ref=f_ref.trim(), kind=(f_kind == "blood" ? "blood" : (f_kind == "rust" ? "rust" : (f_kind == "book" ? "book" : "auto"))), level=(f_test ? "test" : "build"), path=f_path.trim(), platforms=[], force=f_force})
@@ -76,6 +99,30 @@ action ask_group = call blood_buildmaster.tags.tag_build(req={tag=f_tag, git_ref
         toast success (string(size(result.filter(r, r.build_sid != ""))) + " builds asked for, " + string(size(result.filter(r, r.build_sid == ""))) + " refused")
         reload builds
     on err: toast danger ("The builds did not start: " + err.message)
+
+action watch(name: string, tests: bool) = call blood_buildmaster.releases.watched_set(data={name=name.trim(), branches=[], tests=tests, enabled=true})
+    on ok
+        set w_name = ""
+        toast success (name.trim() + " is watched")
+        reload watched
+    on err: toast danger ("It is not watched: " + err.message)
+
+action change_watch(w: blood_buildmaster/releases/Watched, tests: bool, yes: bool) = call blood_buildmaster.releases.watched_set(data=w.merge({tests=tests, enabled=yes}))
+    on ok: reload watched
+    on err: toast danger ("Could not change it: " + err.message)
+
+action unwatch(sid: string) = call blood_buildmaster.releases.watched_delete(sid=sid)
+    confirm {title="Stop watching this?", effect="Its new commits are not built by themselves any more. What was built stays.", verb="Stop watching"}
+    on ok
+        reload watched
+        reload branches
+    on err: toast danger ("Could not stop it: " + err.message)
+
+action look_now = call blood_buildmaster.releases.watch_now()
+    on ok
+        toast success "The Forge is asked now"
+        reload watched
+    on err: toast danger ("It did not look: " + err.message)
 
 action add_builder = call blood_buildmaster.builders.builder_set(data={name=n_name.trim(), hero=(n_here == "here" ? "local" : n_key.trim().lowerAscii()), service=n_service, enabled=true})
     on ok
@@ -129,6 +176,11 @@ action open_move(kind: string) = local
 
 Column gap=4 padding=5
     PageHead "Builds" sub="Programs in Blood and Rust, made by the builders"
+        if tab == "repos"
+            Button "Look now" icon="refresh-cw" disabled=look_now.running
+                on click: look_now()
+            Button "What is watched" icon="eye"
+                on click: set watching = true
         if tab == "promotions"
             Button "New promotion" icon="arrow-up"
                 on click: open_move(kind="promotions")
@@ -154,7 +206,7 @@ Column gap=4 padding=5
                 set f_test = false
                 set f_force = false
                 set asking = true
-    Segmented options=["builds", "promotions", "locks", "builders", "numbers"] labels=["Builds", "Promotions", "Lock files", "Builders", "Numbers"] value<=>tab
+    Segmented options=["builds", "repos", "programs", "promotions", "locks", "builders", "numbers"] labels=["Builds", "Repositories", "Downloads", "Promotions", "Lock files", "Builders", "Numbers"] value<=>tab
     if tab == "builds"
         LoadError of=builds title="Could not read the builds" method="blood_buildmaster.build.build_search" retry=true
             on retry: reload builds
@@ -171,7 +223,7 @@ Column gap=4 padding=5
                     if b.commit != "" and b.commit != b.git_ref
                         Text b.commit.substring(0, 7) mono=true tone=mut size=12
             Col "Kind" by=string(b.kind)
-                Text (b.level == "test" ? "Tests, " + string(b.kind) : string(b.kind))
+                Text ((b.level == "test" ? "Tests, " + string(b.kind) : string(b.kind)) + (size(b.platforms) == 0 ? "" : ", " + b.platforms.join(", ")))
             Col "Builder" by=b.builder
                 Text (b.builder == "local" ? "This Hero" : b.builder)
             Col "Began" by=b.?started_at.orValue(0)
@@ -182,6 +234,72 @@ Column gap=4 padding=5
                 Pill word_of(string(b.state)) tone=(b.state == "done" ? "success" : (b.state == "failed" ? "danger" : (b.state == "running" ? "warning" : "neutral")))
             empty
                 EmptyState "Nothing was built yet. Ask for the first build." icon="wrench"
+    elif tab == "repos"
+        LoadError of=branches title="Could not read the branches" method="blood_buildmaster.releases.branches_state" retry=true
+            on retry: reload branches
+        for w in watches.filter(w, w.?problem.orValue("") != "") key w.name
+            Alert w.?problem.orValue("") title=("The last look at " + w.name + " did not go well") tone=warning
+        Table heads as h key=(h.repo + " " + h.branch) placeholder="Find a repository or branch" loading=branches.loading page_size=50
+            on select: go build(sid=heads.filter(h, h.repo + " " + h.branch == key).map(h, h.?build_sid.orValue("0000")).first().orValue("0000"))
+            Col "Repository" by=h.repo
+                Row gap=1.5
+                    Text h.repo weight=medium
+                    if h.private
+                        Text "not public" tone=mut size=12
+            Col "Branch" by=h.branch filter=true
+                Text h.branch
+            Col "Newest commit" by=h.seen_at
+                Row gap=1.5
+                    Text h.commit.substring(0, 7) mono=true size=12
+                    Time at=h.seen_at
+            Col "Build" by=word_of(h.?build_state.orValue("-")) filter=true
+                if h.kind == ""
+                    Text "Nothing to build" tone=mut size=12
+                elif h.?build_state.orValue("") != ""
+                    Pill word_of(h.?build_state.orValue("")) tone=tone_of(h.?build_state.orValue(""))
+            Col "Tests" by=word_of(h.?test_state.orValue("-"))
+                if h.?test_state.orValue("") != ""
+                    Pill word_of(h.?test_state.orValue("")) tone=tone_of(h.?test_state.orValue(""))
+            Col "To download" by=(h.served == h.commit ? "newest" : h.served)
+                Text (h.served == "" ? "" : (h.served == h.commit ? "The newest" : "Older: " + h.served.substring(0, 7))) tone=(h.served == h.commit ? "" : "mut") size=12
+            empty
+                EmptyState "Nothing is watched yet. Say which account or repository, and each new commit is built." icon="eye"
+    elif tab == "programs"
+        LoadError of=files title="Could not read the programs" method="blood_buildmaster.releases.programs_list" retry=true
+            on retry: reload files
+        Segmented options=["development", "integration", "main"] labels=["development", "integration", "main"] value<=>p_branch
+        if address != ""
+            Row gap=2 align=center wrap=true
+                Text install mono=true size=12
+                CopyButton install size="sm"
+                Text "Installs a program, or brings it up to date. Put the names you want at the end." tone=mut size=12
+        Table programs as p key=(p.repo + " " + p.platform + " " + p.name) placeholder="Find a program" loading=files.loading page_size=50
+            on select: go build(sid=programs.filter(p, p.repo + " " + p.platform + " " + p.name == key).map(p, p.build_sid).first().orValue("0000"))
+            Col "Program" by=p.name
+                Column
+                    Text p.name weight=medium
+                    Text p.repo tone=mut size=12
+            Col "For" by=p.platform filter=true
+                Text p.platform size=12
+            Col "Commit" by=p.commit
+                Row gap=1.5
+                    Text p.commit.substring(0, 7) mono=true size=12
+                    if not p.newest
+                        Text "the branch is further" tone=mut size=12
+            Col "Made" by=p.made_at
+                Time at=p.made_at
+            Col "Size" by=p.bytes align=right
+                Text size_of(p.bytes) size=12
+            Col "" width="130px" sort=false
+                if address != "" and not p.private
+                    Button "Copy link" size=sm icon="copy"
+                        on click
+                            copy address + "/" + p.repo + "/" + p.branch + "/" + p.platform + "/" + p.name
+                            toast success "The address is copied"
+                elif p.private
+                    Text "Not public" tone=mut size=12
+            empty
+                EmptyState ("No programs of " + p_branch + " yet") icon="download"
     elif tab == "promotions"
         LoadError of=moves title="Could not read the promotions" method="blood_buildmaster.promotion.promotion_list_full" retry=true
             on retry: reload moves
@@ -286,6 +404,31 @@ Column gap=4 padding=5
                             Text (g.done == 0 ? "" : took(g.ran_p50_s))
                         empty
                             EmptyState "Nothing was built in this time" icon="bar-chart"
+    Modal title="What is built by itself" open=watching width=620
+        on close: set watching = false
+        Column gap=3
+            Text "Each new commit on development, integration and main is built within a minute or so." tone=mut
+            for w in watches key w.name
+                Row gap=2 align=center justify=between
+                    Column
+                        Text w.name weight=medium
+                        Text ((w.enabled ? (w.tests ? "Built and tested" : "Built") : "Switched off") + (size(w.branches) == 0 ? "" : ", only " + w.branches.join(", ")) + (size(w.also) == 0 ? "" : ", also for " + w.also.join(", "))) tone=mut size=12
+                    MenuButton "•••" size=sm title=("What to do with " + w.name)
+                        menu
+                            MenuItem (w.tests ? "Do not run its tests" : "Run its tests too")
+                                on click: change_watch(w=w, tests=(not w.tests), yes=w.enabled)
+                            MenuItem (w.enabled ? "Switch it off" : "Switch it on")
+                                on click: change_watch(w=w, tests=w.tests, yes=(not w.enabled))
+                            MenuItem "Stop watching" tone=danger
+                                on click: unwatch(sid=string(w.?sid.orValue("0000")))
+            Field "Watch also" hint="An account of the Forge, or one repository. Only what you trust: a build runs its code."
+                TextInput value<=>w_name placeholder="blood_code" mono=true
+            Checkbox "Run the tests too" value<=>w_tests
+        slot actions
+            Button "Close"
+                on click: set watching = false
+            Button "Watch it" tone=primary disabled=(not w_name.trim().matches("^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?$") or watch.running)
+                on click: watch(name=w_name, tests=w_tests)
     Modal title="Add a builder" open=adding width=560
         on close: set adding = false
         Column gap=3

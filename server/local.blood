@@ -121,22 +121,7 @@ priv fn one(b: buildmaster.build.Build, stopping: std.sync.Atomic<bool>) needs {
         .Ok(files) => { x.state = .Done; x.files = files.clone() },
         .Err(why) => { x.state = .Failed; x.error = .Some(why.clone()) },
     }
-    if moved(x)? { tidy(x)? }
-}
-
-/// How many ended builds of the same are kept.
-priv const KEPT: u64 = 5
-
-/// Throws away the oldest builds of the same repository, kind, level and path.
-pub fn tidy(b: buildmaster.build.Build) needs { Home, sql.Db, store.Place, std.sys.Fs } fails { rpcbin.Fault } {
-    let same = [x.clone() for x in store.having<buildmaster.build.Build>([store.word_cell("repo", b.repo)])? if x.ended_at is .Some(_) && x.kind == b.kind && x.level == b.level && x.path == b.path && x.git_ref == b.git_ref]
-    same.sort_by() { m, n => (rpcbin.number_of(n.sid ?? "") ?? 0).cmp(rpcbin.number_of(m.sid ?? "") ?? 0) }
-    let good: u64 = 0
-    let bad: u64 = 0
-    for x in same {
-        if x.state == .Done { good += 1 } else { bad += 1 }
-        if (x.state == .Done && good > KEPT) || (x.state != .Done && bad > KEPT) { gone(x.sid ?? "")? }
-    }
+    let _ = moved(x)?
 }
 
 /// The row of a build, with its folder.
