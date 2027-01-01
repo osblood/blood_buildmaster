@@ -24,11 +24,59 @@ pub fn found_state(b: Builder) -> (Builder, builder.SystemStatus) needs { buildm
     fail first
 }
 
+priv fn known(name: str) -> Builder needs { sql.Db, store.Place } fails { rpcbin.Fault } {
+    let found = store.having<Builder>([store.word_cell("name", name)])?
+    if found.is_empty() { fail rpcbin.Fault { status: 1, code: -32002, text: "there is no builder $name" } }
+    found[0].clone()
+}
+
+/// A builder in Rust, or one in Blood from before it had these, only says that it knows no such method.
+priv fn no_setup(b: Builder, f: rpcbin.Fault) -> rpcbin.Fault { if f.status == 14 || f.code == -32601 || f.text == "unknown_method" { rpcbin.Fault { status: 1, code: -32603, text: "${b.name} does not know these calls: it needs blood_builder of 2027 or later" } } else { f.clone() } }
+
+priv fn ask_setup(name: str) -> own_builder.SetupReport needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = known(name)?
+    try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(b.hero, b.r#service)?
+        defer { buildmaster.close_at(at) }
+        provide { own_builder.SetupCalls.Remote(at) } { own_builder.SetupCalls.setup_check()? }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail no_setup(b, rpcbin.Fault { status, code, text, data }) }
+}
+priv fn ask_install(name: str) -> bool needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = known(name)?
+    try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(b.hero, b.r#service)?
+        defer { buildmaster.close_at(at) }
+        provide { own_builder.SetupCalls.Remote(at) } { own_builder.SetupCalls.setup_install()? }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail no_setup(b, rpcbin.Fault { status, code, text, data }) }
+}
+priv fn ask_bloods(name: str) -> Vec<own_builder.BloodVersion> needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = known(name)?
+    try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(b.hero, b.r#service)?
+        defer { buildmaster.close_at(at) }
+        provide { own_builder.SetupCalls.Remote(at) } { own_builder.SetupCalls.blood_list()? }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail no_setup(b, rpcbin.Fault { status, code, text, data }) }
+}
+priv fn ask_blood(name: str, req: own_builder.BloodInstallReq) -> bool needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = known(name)?
+    try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(b.hero, b.r#service)?
+        defer { buildmaster.close_at(at) }
+        provide { own_builder.SetupCalls.Remote(at) } { own_builder.SetupCalls.blood_install(req)? }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail no_setup(b, rpcbin.Fault { status, code, text, data }) }
+}
+priv fn ask_no_blood(name: str, version: str) -> bool needs { buildmaster.Home, sql.Db, store.Place, std.sys.Net, std.tasks.Tasks } fails { rpcbin.Fault } {
+    let b = known(name)?
+    try { with_timeout(std.time.millis(buildmaster.PATIENCE_MS)) {
+        let at = buildmaster.open_at(b.hero, b.r#service)?
+        defer { buildmaster.close_at(at) }
+        provide { own_builder.SetupCalls.Remote(at) } { own_builder.SetupCalls.blood_remove(version)? }
+    } } catch { std.tasks.Timeout => fail buildmaster.late(b.r#service, b.hero), rpcbin.Fault { status, code, text, data } => fail no_setup(b, rpcbin.Fault { status, code, text, data }) }
+}
+
 pub layer BuildersApi.Live: BuildersApi needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Net, std.tasks.Tasks } {
     fn builder_check(name: str) -> BuilderState fails { rpcbin.Fault } {
-        let found = store.having<Builder>([store.word_cell("name", name)])?
-        if found.is_empty() { fail rpcbin.Fault { status: 1, code: -32002, text: "there is no builder $name" } }
-        let b = found[0].clone()
+        let b = known(name)?
         match (try found_state(b)) { .Ok((x, state)) => told(x, state), .Err(f) => silent(b, f.text) }
     }
 
@@ -40,4 +88,13 @@ pub layer BuildersApi.Live: BuildersApi needs { buildmaster.Home, sql.Db, store.
         }
         out
     }
+
+    fn builder_setup(name: str) -> BuilderSetup fails { rpcbin.Fault } {
+        let r = ask_setup(name)?
+        BuilderSetup { platform: r.platform.clone(), ready: r.ready, alone: r.alone, working: r.working.clone(), said: r.said.clone(), items: [SetupItem { name: i.name.clone(), state: i.state.clone(), found: i.found.clone(), how: i.how.clone() } for i in r.items] }
+    }
+    fn builder_setup_install(name: str) -> bool fails { rpcbin.Fault } { ask_install(name)? }
+    fn builder_blood_list(name: str) -> std.Vec<BloodOnBuilder> fails { rpcbin.Fault } { [BloodOnBuilder { version: v.version.clone(), size_mb: v.size_mb } for v in ask_bloods(name)?] }
+    fn builder_blood_install(req: BloodReq) -> bool fails { rpcbin.Fault } { ask_blood(req.name, own_builder.BloodInstallReq { version: req.version.clone(), installer_sha256: req.installer_sha256.clone() })? }
+    fn builder_blood_remove(req: BloodReq) -> bool fails { rpcbin.Fault } { ask_no_blood(req.name, req.version)? }
 }

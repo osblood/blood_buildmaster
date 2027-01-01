@@ -107,3 +107,16 @@ hbuildmaster pool-remove 0101
 <!-- mdbooklet:avoid-break-end -->
 
 <!-- mdbooklet:page-break -->
+
+## A builder that is one program
+
+A `blood_builder` can [stand alone](https://forge.ourworld.tf/blood_code/blood_builder/src/branch/development/docs/blood_builder_manual/13_stands_alone.md): without `hero_router`, `hero_proc` and drop pool on its machine. Use the key that `hbuilder alone` shows, and give that key a name on your router (`remote_router_set`):
+
+```bash
+hbuildmaster builder-add my_mac <64-hex key of the builder> blood_builder
+hbuildmaster builder-setup my_mac          # what is missing there
+hbuildmaster builder-install my_mac        # install it
+hbuildmaster builder-blood my_mac 0.0.29   # bring a version of Blood
+```
+
+The master fetches the files of a build from that builder itself, checks them, and puts them in its own pool (`BLOOD_BUILDMASTER_FAR_POOL`), so there are copies on other machines as before.

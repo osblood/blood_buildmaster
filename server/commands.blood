@@ -309,6 +309,20 @@ priv fn own(args: Vec<str>) -> Option<u8>
             let s = buildmaster.builders.BuildersApi.builder_check(w[1])?
             command_line.say(if s.answers { "${s.name} answers: ${std.text.join(s.platforms, " ")}" } else { "${s.name} is on the list, and does not answer yet: ${s.error ?? ""}" })
         },
+        ("builder-setup", 2) => {
+            let r = buildmaster.builders.BuildersApi.builder_setup(w[1])?
+            command_line.say("${r.platform}${if r.alone { ", stands alone" } else { "" }}${if r.ready { ", all is there" } else { "" }}")
+            for i in r.items { command_line.say("  ${i.state}  ${i.name}  ${i.found}${if i.how.is_empty() { "" } else { "  -> ${i.how}" }}") }
+            if !r.working.is_empty() { command_line.say("installing now: ${r.working}") }
+            if !r.said.is_empty() { command_line.say("last time: ${r.said}") }
+        },
+        ("builder-install", 2) => command_line.say(if buildmaster.builders.BuildersApi.builder_setup_install(w[1])? { "it installs what is missing; see builder-setup ${w[1]}" } else { "it is installing something already; see builder-setup ${w[1]}" }),
+        ("builder-blood", 2) => for v in buildmaster.builders.BuildersApi.builder_blood_list(w[1])? { command_line.say("${v.version}  ${v.size_mb} MB") },
+        ("builder-blood", 3) | ("builder-blood", 4) => {
+            let req = buildmaster.builders.BloodReq { name: w[1].clone(), version: w[2].clone(), installer_sha256: if w.len() == 4 { .Some(w[3].clone()) } else { .None } }
+            command_line.say(if buildmaster.builders.BuildersApi.builder_blood_install(req)? { "it brings Blood ${w[2]}; see builder-setup ${w[1]}" } else { "it is installing something already; see builder-setup ${w[1]}" })
+        },
+        ("builder-blood-remove", 3) => command_line.say(if buildmaster.builders.BuildersApi.builder_blood_remove(buildmaster.builders.BloodReq { name: w[1].clone(), version: w[2].clone() })? { "removed" } else { "it was not there" }),
         ("builder-remove", 2) => {
             let gone = false
             for b in buildmaster.builders.BuildersRows.builder_list_full()? { if b.name == w[1] { gone = buildmaster.builders.BuildersRows.builder_delete(b.sid ?? "")? } }

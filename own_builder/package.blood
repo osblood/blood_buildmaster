@@ -1,0 +1,2 @@
+/// Calls to blood_builder that hero_builder does not have.
+Package { name: "own_builder", deps: [Dep { name: "rpcbin" }] }

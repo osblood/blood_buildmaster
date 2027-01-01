@@ -49,6 +49,34 @@ pub struct DropRef {
     pub hash: str = "",
 }
 
+/// Replicate a local blob into a pool
+@derive(rpcbin.Wire, std.Json)
+pub struct DropWrite {
+    /// local pool name (writer/admin)
+    pub pool: str = "",
+    /// 48-hex; must be complete locally (<=max_drop_mbytes)
+    pub hash: str = "",
+    /// 1..3; ?=pool.default_copies
+    pub copies: std.Option<u8> = .None,
+    /// 64-hex first-copy target; ?=auto
+    pub node: std.Option<str> = .None,
+    /// true=wait for locate (SLOW <=~2h)
+    pub wait: bool = false,
+}
+
+/// Which nodes will store the blob
+@derive(rpcbin.Wire, std.Json)
+pub struct DropWriteAck {
+    /// 64-hex targets ordered to store
+    pub nodes: std.Vec<str> = [],
+    /// deferred to repair loop
+    pub copies_short: u8 = 0,
+    /// true=already replicated
+    pub already: bool = false,
+    /// populated only when wait=true
+    pub located: std.Vec<str> = [],
+}
+
 /// A node holding a copy of a drop
 @derive(rpcbin.Wire, std.Json)
 pub struct Holder {
@@ -188,7 +216,9 @@ pub shareable service DroppoolCalls {
     fn drop_get(req: DropGet) -> LocalState fails { rpcbin.Fault }
     fn local_drop_get(hash: str) -> LocalDrop fails { rpcbin.Fault }
     fn drop_read(req: DropRead) -> str fails { rpcbin.Fault }
+    fn drop_add_file(path: str) -> LocalDrop fails { rpcbin.Fault }
+    fn drop_write(req: DropWrite) -> DropWriteAck fails { rpcbin.Fault }
 }
 
 /// What each call is known by at a service named `hero_router`: a test holds ours against it.
-pub const IDS: [(str, str, str); 10] = [("droppool", "pool_info", "94fc9560c9aec91a"), ("droppool", "member_view_list", "a93a6038d11bfede"), ("droppool", "member_list_full", "0b6fed90a2970530"), ("droppool", "member_set", "9b5996f5263e238d"), ("droppool", "member_delete", "f44429f71384c039"), ("droppool", "drop_locate", "e77c98813986dfd0"), ("droppool", "drop_delete", "292a6bb8203f6d73"), ("droppool", "drop_get", "c2df4f806ce0f61e"), ("droppool", "local_drop_get", "e47f98ee0902c256"), ("droppool", "drop_read", "15923ae6b546c43c")]
+pub const IDS: [(str, str, str); 12] = [("droppool", "pool_info", "94fc9560c9aec91a"), ("droppool", "member_view_list", "a93a6038d11bfede"), ("droppool", "member_list_full", "0b6fed90a2970530"), ("droppool", "member_set", "9b5996f5263e238d"), ("droppool", "member_delete", "f44429f71384c039"), ("droppool", "drop_locate", "e77c98813986dfd0"), ("droppool", "drop_delete", "292a6bb8203f6d73"), ("droppool", "drop_get", "c2df4f806ce0f61e"), ("droppool", "local_drop_get", "e47f98ee0902c256"), ("droppool", "drop_read", "15923ae6b546c43c"), ("droppool", "drop_add_file", "45708a5cd884bc30"), ("droppool", "drop_write", "5d8fe02a99640046")]

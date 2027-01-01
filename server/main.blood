@@ -28,6 +28,9 @@ priv const OWN: str = "
   builder-add NAME KEY [SERVICE]    a machine, by the key of its router (local: this Hero);
         SERVICE when it has two: hero_builder (in Rust) or blood_builder (in Blood)
   builder-remove NAME     take it off the list
+  builder-setup NAME      what a builder (in Blood) has and lacks;  builder-install NAME: bring what is missing
+  builder-blood NAME [VERSION [SHA256]]   the versions of Blood there, or bring one; the builder stays as it is
+        builder-blood-remove NAME VERSION
   tags                 the groups of repositories
   tag REPO TAG,TAG     the tags of a repository; - takes all away
   tags-defaults        add the tags that hero_build_master begins with

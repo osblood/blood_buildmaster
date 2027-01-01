@@ -27,6 +27,10 @@ Every capability of Blood Buildmaster is accessible through the `hbuildmaster` c
 | `hbuildmaster builders` | Probe all enabled builders and report live slots, RAM, disk, and version |
 | `hbuildmaster builder-add NAME KEY [SERVICE]` | Register a builder (`KEY` = 64-hex router key or `local`; `SERVICE` = `blood_builder` or `hero_builder`) |
 | `hbuildmaster builder-remove NAME` | Remove a builder from the scheduling list |
+| `hbuildmaster builder-setup NAME` | What a builder in Blood has and lacks, and how its last install went |
+| `hbuildmaster builder-install NAME` | Let it install what is missing |
+| `hbuildmaster builder-blood NAME [VERSION [SHA256]]` | The versions of Blood there, or bring one. The builder keeps running |
+| `hbuildmaster builder-blood-remove NAME VERSION` | Take a version of Blood away there |
 | `hbuildmaster tags` | List all repository tags and their member repositories |
 | `hbuildmaster tag REPO TAG,TAG` | Set comma-separated tags for `REPO` (use `-` to remove all tags) |
 | `hbuildmaster tags-defaults` | Load the default Hero tag groups without removing custom tags |

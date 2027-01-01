@@ -1,7 +1,42 @@
+# What a builder needs for its builds, and whether that is there. Only blood_builder tells it.
+SetupItem = {
+  name:  str
+  state: str   # "ready" | "missing" (builder_setup_install brings it) | "by_hand" (only the owner of the machine can)
+  found: str
+  how:   str   # what to do; ""=nothing
+}
+
+BuilderSetup = {
+  platform: str
+  ready:    bool
+  alone:    bool         # it works without hero_router, hero_proc and drop pools
+  items:    [SetupItem]
+  working:  str          # what is being installed now; ""=nothing
+  said:     str          # how the last install ended
+}
+
+BloodOnBuilder = {
+  version: str
+  size_mb: u64
+}
+
+BloodReq = {
+  name:              str    # of the builder
+  version:           str    # such as "0.0.29"
+  installer_sha256?: str    # only to install; ?=as blood_lib names it
+}
+
 service BuildersApi {
   version:     "0.1.0"
   description: "The builders and how they are doing. Builder rows are changed by an admin."
 
   builder_check(name: str) -> BuilderState    # asks it now; corrects Builder.service
   builders_state()         -> [BuilderState]  @readonly  # SLOW; asks all that are enabled
+
+  # Of a builder in Blood; the one in Rust does not know them.
+  builder_setup(name: str)             -> BuilderSetup      @readonly  # asks it now
+  builder_setup_install(name: str)     -> bool              # admin; ASYNC→builder_setup; false=it is installing something already
+  builder_blood_list(name: str)        -> [BloodOnBuilder]  @readonly  # the versions of Blood that are ready there
+  builder_blood_install(req: BloodReq) -> bool              # admin; ASYNC→builder_setup; the builder itself stays as it is
+  builder_blood_remove(req: BloodReq)  -> bool              # admin; false=it was not there
 }

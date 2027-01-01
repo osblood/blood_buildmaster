@@ -1,0 +1,78 @@
+/// The calls to blood_builder that we make. Written by `scripts/clients.py`. Do not edit: it is written again.
+namespace own_builder
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BloodInstallReq {
+    /// such as "0.0.29"
+    pub version: str = "",
+    /// of the installer of that version; ?=as blood_lib names it
+    pub installer_sha256: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct BloodVersion {
+    pub version: str = "",
+    pub size_mb: u64 = 0,
+    /// epoch s of the last build with it; 0=never
+    pub used_at: i64 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct OwnFilePart {
+    /// of the whole file
+    pub size: u64 = 0,
+    pub data_b64: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct OwnFileReq {
+    /// 48-hex: the start of the blake3 of the packed file
+    pub hash: str = "",
+    pub offset: u64 = 0,
+    pub length: u32 = 0,
+}
+
+/// hero_builder.setup — what this machine has and lacks for its builds, the versions of Blood on it, and the files of a builder that stands alone. Only blood_builder has this domain.
+@derive(rpcbin.Wire, std.Json)
+pub struct SetupItem {
+    /// "git" | "compiler" | "openssl" | "blood" | ...
+    pub name: str = "",
+    /// "ready" | "missing" (setup_install brings it) | "by_hand" (only the owner of the machine can)
+    pub state: str = "",
+    /// what is there; ""=nothing
+    pub found: str = "",
+    /// what to do when it is not ready; ""=nothing
+    pub how: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct SetupReport {
+    pub platform: str = "",
+    /// all that builds need is there
+    pub ready: bool = false,
+    /// this builder works without hero_router, hero_proc and drop pools
+    pub alone: bool = false,
+    /// 64-hex key of this builder in the network, when it stands alone; ""=its router's key counts
+    pub key: str = "",
+    pub items: std.Vec<SetupItem> = [],
+    /// what is being installed now; ""=nothing
+    pub working: str = "",
+    /// how the last install ended; ""=there was none
+    pub said: str = "",
+    /// epoch s; 0=never
+    pub said_at: i64 = 0,
+}
+
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "setup")
+pub shareable service SetupCalls {
+    fn setup_check() -> SetupReport fails { rpcbin.Fault }
+    fn setup_install() -> bool fails { rpcbin.Fault }
+    fn blood_list() -> std.Vec<BloodVersion> fails { rpcbin.Fault }
+    fn blood_install(req: BloodInstallReq) -> bool fails { rpcbin.Fault }
+    fn blood_remove(version: str) -> bool fails { rpcbin.Fault }
+    fn own_file_read(req: OwnFileReq) -> OwnFilePart fails { rpcbin.Fault }
+}
+
+/// What each call is known by at a service named `blood_builder`: a test holds ours against it.
+pub const IDS: [(str, str, str); 6] = [("setup", "setup_check", "c7050d389a368a10"), ("setup", "setup_install", "e9cdafc54bf286c7"), ("setup", "blood_list", "b7fb6bd048ca80b8"), ("setup", "blood_install", "24af4626cf1d06ae"), ("setup", "blood_remove", "a5a47ea659c995ee"), ("setup", "own_file_read", "5195ec2b9c4644af")]

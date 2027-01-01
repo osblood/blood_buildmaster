@@ -18,7 +18,11 @@ CLIENTS = {
         "op": ["op_get"],
     }),
     "router": ("hero_router/services/hero_router/oschemas", "hero_router", {
-        "droppool": ["pool_info", "member_view_list", "member_list_full", "member_set", "member_delete", "drop_locate", "drop_delete", "drop_get", "local_drop_get", "drop_read"],
+        "droppool": ["pool_info", "member_view_list", "member_list_full", "member_set", "member_delete", "drop_locate", "drop_delete", "drop_get", "local_drop_get", "drop_read", "drop_add_file", "drop_write"],
+    }),
+    # What only blood_builder has. Its other calls are those of hero_builder.
+    "own_builder": ("blood_builder/services/hero_builder/oschemas", "blood_builder", {
+        "setup": ["setup_check", "setup_install", "blood_list", "blood_install", "blood_remove", "own_file_read"],
     }),
 }
 

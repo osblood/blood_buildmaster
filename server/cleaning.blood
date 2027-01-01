@@ -56,7 +56,7 @@ priv fn bring_back() needs { Home, sql.Db, store.Place, std.sys.Fs, std.sys.Proc
         if exists("${p.files_of(s.sid)}/${s.file}") && s.packed == 0 && exists(p.packed_of(s.sid)) { continue }
         done.push(s.sid.clone())
         let .Some(b) = store.find<buildmaster.build.Build>(s.sid)? else { continue }
-        match (try brought(b, b.files, [p.far_pool.clone()])) {
+        match (try brought(b, b.files, [p.far_pool.clone()], .None)) {
             .Ok(files) => { let x = b.clone(); x.files = files.clone(); saved<buildmaster.build.Build>(x)? },
             .Err(f) => std.sys.Stdio.eprintln("${s.name} of build ${s.sid} does not come from the pool: ${f.text}"),
         }
