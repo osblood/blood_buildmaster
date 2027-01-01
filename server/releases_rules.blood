@@ -5,6 +5,13 @@ namespace buildmaster.releases
 pub fn is_watchable(s: str) -> bool { buildmaster.is_repo(s) || (!s.contains("/") && buildmaster.is_repo("$s/x")) }
 
 impl store.Rules for Head {}
+impl store.Rules for Opened {
+    fn before(mut x: Self) fails { rpcbin.Fault } {
+        x.repo = x.repo.trim().clone()
+        // One by one, and never a whole account: that would also open what comes later.
+        if !buildmaster.is_repo(x.repo) { fail store.refused("repo: `owner/name` of one repository") }
+    }
+}
 impl store.Rules for Watched {
     fn before(mut x: Self) fails { rpcbin.Fault } {
         x.name = x.name.trim().clone()

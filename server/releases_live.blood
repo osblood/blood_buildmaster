@@ -1,11 +1,21 @@
 /// The methods of `releases`: what the branches have now.
 namespace buildmaster.releases
 
-/// The repositories that the Forge shows to everybody, as of the last look.
-pub fn public_repos() -> Vec<str> needs { sql.Db, store.Place } fails { rpcbin.Fault } {
-    let out: Vec<str> = []
-    for h in store.all<Head>()? { if !h.private && !out.contains(h.repo) { out.push(h.repo.clone()) } }
+/// The repositories whose programs are for everybody: those that the Forge shows to everybody, as of the last look, and
+/// those that are opened by name.
+pub fn open_repos() -> Vec<str> needs { sql.Db, store.Place } fails { rpcbin.Fault } { open_of(store.all<Head>()?, store.all<Opened>()?) }
+
+priv fn open_of(heads: Vec<Head>, opened: Vec<Opened>) -> Vec<str> {
+    let out: Vec<str> = [o.repo.clone() for o in opened]
+    for h in heads { if !h.private && !out.contains(h.repo) { out.push(h.repo.clone()) } }
     out
+}
+
+priv fn test_head(repo: str, private: bool) -> Head { Head { repo: repo.clone(), branch: "main", commit: "c", kind: "blood", private, seen_at: rpcbin.Time { secs: 0 } } }
+test "programs are for everybody when the repository is public, or opened by name" {
+    let heads: Vec<Head> = [test_head("a/public", false), test_head("a/closed", true), test_head("a/opened", true)]
+    assert open_of(heads, []) == ["a/public"]
+    assert open_of(heads, [Opened { repo: "a/opened" }]) == ["a/opened", "a/public"]
 }
 
 /// The newest build of this commit for a branch.
@@ -37,7 +47,7 @@ pub layer ReleasesApi.Live: ReleasesApi needs { buildmaster.Home, sql.Db, store.
     fn programs_list(branch: str) -> Programs fails { rpcbin.Fault } {
         let heads: Map<str, str> = Map.new()
         for h in store.all<Head>()? { let _ = heads.insert("${h.repo} ${h.branch}", h.commit.clone()) }
-        let open = public_repos()?
+        let open = open_repos()?
         Programs {
             address: buildmaster.Home.places().address,
             programs: [Program {

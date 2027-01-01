@@ -24,6 +24,8 @@ priv const OWN: str = "
   unwatch NAME         no more
   branches [REPO]      the newest commit of each branch, and how its builds went
   programs [BRANCH]    the programs to download, and where
+  open [REPO]          everybody may download the programs of this repository, also when it is not public; without REPO: which
+  close REPO           only when it is public
   keep SHA256 WHO      the build of this program stays for as long as WHO needs it, such as ledgerabc/names
   kept                 what is kept, and for whom;  unkeep SID: no longer
   builders             the machines that build, asked now

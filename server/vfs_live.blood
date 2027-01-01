@@ -10,13 +10,13 @@ priv const MOST_ITEMS: u64 = 1000
 priv fn not_there(what: str) -> rpcbin.Fault { rpcbin.declared(0, "there is no `$what`", .None) }
 priv fn only_reads(at: u64) -> rpcbin.Fault { rpcbin.declared(at, "these files are only to read", .None) }
 
-/// Who may see the programs of a repository that is not public.
+/// Who may see the programs of a repository that is not public, and not opened.
 priv fn is_ours() -> bool needs { rpcbin.Caller } { let w = rpcbin.Caller.who(); w.box || w.admin }
 
-/// The files that this caller may see. A repository of which we do not know that it is public is not there for a stranger.
+/// The files that this caller may see. A repository of which we do not know that it is public or opened is not there for a stranger.
 priv fn files() -> Vec<buildmaster.File> needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place } fails { rpcbin.Fault } {
     let all = buildmaster.shelf(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?)
-    if !is_ours() { let open = buildmaster.releases.public_repos()?; all.retain() { s => open.contains(s.repo) } }
+    if !is_ours() { let open = buildmaster.releases.open_repos()?; all.retain() { s => open.contains(s.repo) } }
     buildmaster.files_of_shelf(all, buildmaster.Home.places().address)
 }
 
@@ -29,7 +29,7 @@ priv fn by_hash(path: str) -> Option<buildmaster.File> needs { rpcbin.Caller, sq
     if !buildmaster.is_hash(sha) { return .None }
     let Some(s) = buildmaster.with_hash(store.having<buildmaster.build.Build>([store.word_cell("state", "done")])?, sha) else { return .None }
     if packed && s.packed == 0 { return .None }
-    if !is_ours() && !buildmaster.releases.public_repos()?.contains(s.repo) { return .None }
+    if !is_ours() && !buildmaster.releases.open_repos()?.contains(s.repo) { return .None }
     .Some(buildmaster.File { path: path.clone(), leaf: if packed { .Packed(s.clone()) } else { .Program(s.clone()) }, made: s.made })
 }
 

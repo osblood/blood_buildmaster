@@ -259,6 +259,19 @@ priv fn more(a: Asked) -> Option<u8>
             for x in buildmaster.releases.ReleasesRows.watched_list_full()? { if x.name == w[1] { gone = buildmaster.releases.ReleasesRows.watched_delete(x.sid ?? "")? } }
             command_line.say(if gone { "no longer watched" } else { "it was not watched" })
         },
+        ("open", 1) | ("open", 2) => {
+            if w.len() == 2 {
+                let there = false
+                for x in buildmaster.releases.ReleasesRows.opened_list_full()? { if x.repo == w[1] { there = true } }
+                if !there { let _ = buildmaster.releases.ReleasesRows.opened_set(buildmaster.releases.Opened { repo: w[1].clone() })? }
+            }
+            for x in buildmaster.releases.ReleasesRows.opened_list_full()? { command_line.say(x.repo) }
+        },
+        ("close", 2) => {
+            let gone = false
+            for x in buildmaster.releases.ReleasesRows.opened_list_full()? { if x.repo == w[1] { gone = buildmaster.releases.ReleasesRows.opened_delete(x.sid ?? "")? } }
+            command_line.say(if gone { "its programs are there for everybody only when the repository is public" } else { "it was not opened" })
+        },
         ("branches", 1) | ("branches", 2) => for b in buildmaster.releases.ReleasesApi.branches_state()? {
             if w.len() == 2 && b.repo != w[1] { continue }
             let how = if b.kind.is_empty() { "nothing to build" } else { "build ${b.build_state ?? "-"}, tests ${b.test_state ?? "-"}, to download ${if b.served == b.commit { "the same" } else if b.served.is_empty() { "nothing" } else { b.served[0..8].clone() }}" }
@@ -266,7 +279,7 @@ priv fn more(a: Asked) -> Option<u8>
         },
         ("programs", 1) | ("programs", 2) => {
             let all = buildmaster.releases.ReleasesApi.programs_list(if w.len() == 2 { w[1].clone() } else { "" })?
-            for p in all.programs { command_line.say("${p.name}  ${p.branch}  ${p.platform}  ${p.commit[0..8]}  ${p.bytes / 1_048_576} MB  ${p.repo}${if p.newest { "" } else { "  (the branch is further)" }}${if p.private { "  (not public)" } else { "" }}") }
+            for p in all.programs { command_line.say("${p.name}  ${p.branch}  ${p.platform}  ${p.commit[0..8]}  ${p.bytes / 1_048_576} MB  ${p.repo}${if p.newest { "" } else { "  (the branch is further)" }}${if p.private { "  (not for everybody)" } else { "" }}") }
             if !all.address.is_empty() { command_line.say("curl -fsSL ${all.address}/${buildmaster.LATEST}/install.sh | sh -s -- NAME") }
         },
         ("pool", 1) | ("pool", 2) => show_pool(buildmaster.pool.PoolApi.pool_state(if w.len() == 2 { w[1].clone() } else { "hero_builds" })?),

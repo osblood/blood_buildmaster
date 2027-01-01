@@ -297,7 +297,7 @@ Column gap=4 padding=5
                             copy address + "/" + p.repo + "/" + p.branch + "/" + p.platform + "/" + p.name
                             toast success "The address is copied"
                 elif p.private
-                    Text "Not public" tone=mut size=12
+                    Text "Not for everybody" tone=mut size=12
             empty
                 EmptyState ("No programs of " + p_branch + " yet") icon="download"
     elif tab == "promotions"

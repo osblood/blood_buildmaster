@@ -62,6 +62,18 @@ program=$("$bin" show "$blood" | awk '$2 == "linux-x86_64" {print $1; exit}')
 
 echo "- a program by its hash, and a build that somebody needs"
 address=${BLOOD_BUILDMASTER_ADDRESS:-https://builds.twin.tf}
+echo "- a repository is opened by name, and closed again"
+"$bin" open blood_code/test_opened | grep -qx blood_code/test_opened || fail "it was not opened"
+[ "$("$bin" open blood_code/test_opened | grep -cx blood_code/test_opened)" = 1 ] || fail "it stands there twice"
+[ "$(code open blood_code)" = 1 ] || fail "a whole account was opened"
+"$bin" close blood_code/test_opened >/dev/null
+"$bin" open | grep -q test_opened && fail "it was not closed"
+# What is private and not opened is not there for a stranger, and what is opened is.
+"$bin" programs development | awk '$3 == "linux-x86_64"' | while read -r p _ _ _ _ _ repo rest; do
+    c=$(curl -s -o /dev/null -w '%{http_code}' -I "$address/$repo/development/linux-x86_64/$p")
+    case "$rest" in *"not for everybody"*) [ "$c" = 404 ] || fail "a stranger gets $p: $c" ;; *) [ "$c" = 200 ] || fail "nobody gets $p: $c" ;; esac
+done
+
 sums=$(curl -fsS "$address/latest/development/linux-x86_64/SHA256SUMS")
 read -r sha file <<< "$sums"
 curl -fsS "$address/sha256/$sha" | sha256sum | grep -q "^$sha " || fail "$file did not come by its hash"

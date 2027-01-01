@@ -40,7 +40,22 @@ curl -fsSLO https://builds.twin.tf/latest/development/linux-x86_64/hnav && chmod
 - The programs in a folder are always of **one build**, the newest that went well. A build that fails changes nothing: the good one before it stays.
 - A download that began goes on with the same version when a newer one comes meanwhile. The `ETag` is the checksum, so `curl --etag-compare` asks for a file only when it changed.
 - Do two repositories have a program of the same name? Then `latest` has that of the first repository in order of name, always the same one.
-- **The programs of a repository that is not public are not there.** You see them in the app, and get them with `hbuildmaster fetch`.
+- **The programs of a repository that is not public are not there**, unless you open them. You see them in the app, and get them with `hbuildmaster fetch`.
+
+## Give the programs, and not the code
+
+Somebody may use an app before its code is public. Keep the repository private on the Forge, and open only its programs:
+
+```bash
+hbuildmaster open blood_code/blood_ledger    # everybody may download its programs
+hbuildmaster open                            # which are opened
+hbuildmaster close blood_code/blood_ledger   # no more, unless the repository is public
+```
+
+- It goes by one repository at a time. A whole account cannot be opened, because that would also open what comes in it later.
+- What people can see is the program, its version, and the name and commit of the repository. They do not see code, logs or books.
+- Open it **before** you make the repository private. Then no download stops in between.
+- The builders need a token that may read it: `FORGE_TOKEN_BUILD`.
 
 ## Say what is watched
 

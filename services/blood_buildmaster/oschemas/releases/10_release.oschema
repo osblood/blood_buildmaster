@@ -23,6 +23,13 @@ Head = {
   seen_at: otime
 }
 
+# Opened [rootobject]
+# The programs of this repository are there for everybody, also when the repository itself is not public.
+# Only its programs: not its code, its logs or its books.
+Opened = {
+  repo: str @nonblank @index @unique  # owner/name
+}
+
 # A branch: its newest commit, and how the builds of that went
 Branch = {
   repo:         str
