@@ -68,7 +68,11 @@ priv fn earlier(now: buildmaster.File, version: str) -> Option<str> needs { buil
 pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, store.Place, std.sys.Fs } {
     fn vfs_list(after: std.Option<str>) -> VfsPage fails { rpcbin.Fault } {
         let from_ = after ?? ""
-        VfsPage { items: [drive_of(i.0) for i in buildmaster.listed_in(files()?, "") if i.0 > from_] }
+        // Those who pass files on only know what is in this list.
+        let names = [i.0.clone() for i in buildmaster.listed_in(files()?, "")]
+        names.push(buildmaster.BY_HASH.clone())
+        names.sort()
+        VfsPage { items: [drive_of(n) for n in names if n > from_] }
     }
     fn vfs_get(vfs: str) -> VfsInfo fails { rpcbin.Fault } {
         if vfs == buildmaster.BY_HASH { return drive_of(vfs) }
@@ -77,6 +81,8 @@ pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, s
     }
     fn dir_list(req: DirListReq) -> VfsEntries fails { rpcbin.Fault } {
         let at = full(req.vfs, req.path)
+        // Not listed: see BY_HASH.
+        if at == buildmaster.BY_HASH { return VfsEntries { items: [] } }
         let all = buildmaster.listed_in(files()?, at)
         if all.is_empty() { fail not_there(at) }
         let after = (req.after ?? "").clone()
@@ -88,6 +94,7 @@ pub layer VfsApi.Live: VfsApi needs { buildmaster.Home, rpcbin.Caller, sql.Db, s
     fn entry_get(req: VfsPath) -> VfsEntry fails { rpcbin.Fault } {
         let at = full(req.vfs, req.path)
         if by_hash(at)? is .Some(f) { return entry(f.version(), .Some(f.clone()), f.made) }
+        if at == buildmaster.BY_HASH { return entry("", .None, 0) }
         let all = files()?
         let parts = req.path.split("/")
         let name = parts[parts.len() - 1].clone()

@@ -29,6 +29,8 @@ They are always made in the same way, so you can write one without looking it up
 | `<owner>/<repo>/<branch>/<platform>/<program>` | the same program by its repository |
 | any program with `.zst` behind it | the same file packed: a third of the size |
 
+**A build that somebody needs can be kept.** Old builds are cleaned up after some time. A program that is named by its hash, such as an app on a ledger, must stay: `keep HASH WHO` says so, `kept` shows what is kept and for whom, and `unkeep SID` ends it. A kept build cannot be removed by hand either.
+
 A folder, with a `/` at its end, gives the names in it, so a browser works too. A platform is `linux-x86_64`, `linux-arm64` or `macos-arm64`.
 
 ```bash
