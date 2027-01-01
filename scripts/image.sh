@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the image that Blood builds run in, from container/Dockerfile and the scripts of blood_lib.
 # With docker, or with podman where docker is not allowed. Which versions of Blood go in it, blood_lib says.
+# What is added to the image goes in its name too: a builder fetches an image only when it has none by that name.
 # Then: lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE <the name it says>
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,7 +9,7 @@ lib=${BLOOD_LIB:-$here/../blood_lib}
 . "$lib/scripts/versions.sh"
 rust=$(sed -n 's/^ARG RUST_VERSION=//p' "$here/container/Dockerfile")
 before=${BLOOD_BEFORE%% *}
-name=blood_build:${before:+$before-}$BLOOD_VERSION-ui$UI_VERSION-rust$rust-ssl
+name=blood_build:${before:+$before-}$BLOOD_VERSION-ui$UI_VERSION-rust$rust-ssl-pdf
 tool=docker; docker info > /dev/null 2>&1 || tool=podman
 context=$here/target/image
 rm -rf "$context"; mkdir -p "$context"

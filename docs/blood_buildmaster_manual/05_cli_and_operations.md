@@ -81,7 +81,7 @@ Blood Buildmaster reads its operational settings through `lab secrets get` at st
 | Secret Key | Required | Purpose |
 |---|---|---|
 | `FORGE_TOKEN` | Yes | Read-only Forge token used by Git when cloning repositories for builds and dry runs |
-| `BLOOD_BUILDMASTER_BUILD_IMAGE` | Required as `root` | Container image for local builds (for example `blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl`); mandatory when running as `root` |
+| `BLOOD_BUILDMASTER_BUILD_IMAGE` | Required as `root` | Container image for local builds (for example `blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl-pdf`); mandatory when running as `root` |
 | `BLOOD_BUILDMASTER_TRIAL_HERO` | For `try` | Target Hero whose `hero_system_sal` runs trial containers (`local` or 64-hex router key) |
 | `BLOOD_BUILDMASTER_PUSH_TOKEN` | For live moves | Forge token with push permissions for live promotions and lock updates |
 | `BLOOD_BUILDMASTER_PUSH_NAME` | For live moves | Git committer name used on signed promotion and lock-update commits |
@@ -105,7 +105,7 @@ make release image
 sudo install -m 755 target/hbuildmaster ~/hero/bin/hdocs /root/hero/bin/
 
 # 3. Configure secrets and start the service in a root login shell (sudo su -)
-printf %s blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
+printf %s blood_build:0.0.28-0.0.29-ui3-rust1.99-ssl-pdf | lab secrets set BLOOD_BUILDMASTER_BUILD_IMAGE
 printf %s local | lab secrets set BLOOD_BUILDMASTER_TRIAL_HERO
 hbuildmaster --start
 hbuildmaster builder-add ledger local
