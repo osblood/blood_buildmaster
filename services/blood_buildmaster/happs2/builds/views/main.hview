@@ -223,7 +223,7 @@ Column gap=4 padding=5
                     if b.commit != "" and b.commit != b.git_ref
                         Text b.commit.substring(0, 7) mono=true tone=mut size=12
             Col "Kind" by=string(b.kind)
-                Text (b.level == "test" ? "Tests, " + string(b.kind) : string(b.kind))
+                Text ((b.level == "test" ? "Tests, " + string(b.kind) : string(b.kind)) + (size(b.platforms) == 0 ? "" : ", " + b.platforms.join(", ")))
             Col "Builder" by=b.builder
                 Text (b.builder == "local" ? "This Hero" : b.builder)
             Col "Began" by=b.?started_at.orValue(0)
@@ -412,7 +412,7 @@ Column gap=4 padding=5
                 Row gap=2 align=center justify=between
                     Column
                         Text w.name weight=medium
-                        Text ((w.enabled ? (w.tests ? "Built and tested" : "Built") : "Switched off") + (size(w.branches) == 0 ? "" : ", only " + w.branches.join(", "))) tone=mut size=12
+                        Text ((w.enabled ? (w.tests ? "Built and tested" : "Built") : "Switched off") + (size(w.branches) == 0 ? "" : ", only " + w.branches.join(", ")) + (size(w.also) == 0 ? "" : ", also for " + w.also.join(", "))) tone=mut size=12
                     MenuButton "•••" size=sm title=("What to do with " + w.name)
                         menu
                             MenuItem (w.tests ? "Do not run its tests" : "Run its tests too")

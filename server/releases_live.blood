@@ -12,7 +12,7 @@ pub fn public_repos() -> Vec<str> needs { sql.Db, store.Place } fails { rpcbin.F
 priv fn build_of(builds: Vec<buildmaster.build.Build>, h: Head, level: buildmaster.build.BuildLevel) -> Option<buildmaster.build.Build> {
     let best: Option<buildmaster.build.Build> = .None
     for b in builds {
-        if b.repo != h.repo || b.git_ref != h.branch || b.level != level || b.commit != h.commit || b.kind == .Book { continue }
+        if b.repo != h.repo || b.git_ref != h.branch || b.level != level || b.commit != h.commit || b.kind == .Book || !b.platforms.is_empty() { continue }
         if best is .None || (best is .Some(x) && buildmaster.older(x.sid ?? "", b.sid ?? "")) { best = .Some(b.clone()) }
     }
     best

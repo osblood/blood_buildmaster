@@ -16,7 +16,8 @@ pub fn build_of(req: BuildReq, asked_by: str) -> Build fails { rpcbin.Fault } {
     if kind == .Book && path.is_empty() { fail store.refused("path: a book needs its folder") }
     if kind != .Book && !path.is_empty() { fail store.refused("path: only for a book") }
     for p in req.platforms { if buildmaster.platform_of(p) is .None { fail store.refused("platforms: `$p` is not known") } }
-    if !req.platforms.is_empty() && (kind == .Book || kind == .Blood) { fail store.refused("platforms: only for Rust") }
+    if !req.platforms.is_empty() && kind == .Book { fail store.refused("platforms: not for a book") }
+    if kind == .Blood { for p in req.platforms { if !buildmaster.is_one_of(p, buildmaster.BLOOD_PLATFORMS) { fail store.refused("platforms: Blood is built for ${std.text.join([x.clone() for x in buildmaster.BLOOD_PLATFORMS], " and ")}, and not for $p") } } }
     Build { repo: req.repo.clone(), git_ref: req.git_ref.clone(), kind, level: req.level, path, platforms: req.platforms.clone(), state: .Queued, asked_by: asked_by.clone() }
 }
 
@@ -151,7 +152,7 @@ priv fn refused(req: BuildReq) -> bool { (try build_of(req, "")) is .Err(_) }
 test "a request that makes no sense is refused" {
     assert refused(BuildReq { repo: "x" }) && refused(BuildReq { repo: "a/b", git_ref: "--x" }) && refused(BuildReq { repo: "a/b", kind: .Book })
     assert refused(BuildReq { repo: "a/b", kind: .Blood, path: .Some("docs") }) && refused(BuildReq { repo: "a/b", kind: .Book, path: .Some("../x") })
-    assert refused(BuildReq { repo: "a/b", kind: .Rust, platforms: ["dos"] }) && refused(BuildReq { repo: "a/b", kind: .Blood, platforms: ["linux-x86_64"] })
+    assert refused(BuildReq { repo: "a/b", kind: .Rust, platforms: ["dos"] }) && refused(BuildReq { repo: "a/b", kind: .Blood, platforms: ["linux-arm64"] }) && !refused(BuildReq { repo: "a/b", kind: .Blood, platforms: ["macos-arm64"] })
 }
 
 test "a path makes it a book" { assert (build_of(BuildReq { repo: "a/b", path: .Some("docs/x") }, "box") catch { rpcbin.Fault { .. } => Build { repo: "", kind: .Auto, level: .Build, state: .Failed } }).kind == .Book }

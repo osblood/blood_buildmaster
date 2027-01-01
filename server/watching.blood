@@ -82,10 +82,10 @@ priv fn kind_at(repo: str, commit: str) -> str needs { buildmaster.Home, std.sys
 }
 
 /// Asks for a build of this commit, unless there was one. An older one that still waits is not needed any more.
-priv fn want(h: Head, level: buildmaster.build.BuildLevel) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
+priv fn want(h: Head, level: buildmaster.build.BuildLevel, platforms: Vec<str>) needs { sql.Db, store.Place, std.sys.Clock } fails { rpcbin.Fault } {
     let waiting: Vec<buildmaster.build.Build> = []
     for b in store.having<buildmaster.build.Build>([store.word_cell("repo", h.repo)])? {
-        if b.git_ref != h.branch || b.level != level || b.kind == .Book { continue }
+        if b.git_ref != h.branch || b.level != level || b.kind == .Book || b.platforms != platforms { continue }
         if b.commit == h.commit && b.state != .Cancelled { return }
         if b.state == .Queued && b.asked_by == WATCH { waiting.push(b.clone()) }
     }
@@ -97,7 +97,7 @@ priv fn want(h: Head, level: buildmaster.build.BuildLevel) needs { sql.Db, store
         let _ = buildmaster.moved(x)?
     }
     buildmaster.saved<buildmaster.build.Build>(buildmaster.build.Build {
-        repo: h.repo.clone(), git_ref: h.branch.clone(), commit: h.commit.clone(), kind: if h.kind == "rust" { .Rust } else { .Blood }, level, state: .Queued, asked_by: WATCH.clone(),
+        repo: h.repo.clone(), git_ref: h.branch.clone(), commit: h.commit.clone(), kind: if h.kind == "rust" { .Rust } else { .Blood }, level, platforms: platforms.clone(), state: .Queued, asked_by: WATCH.clone(),
     })?
 }
 
@@ -118,7 +118,11 @@ priv fn repo(w: Watched, r: ForgeRepo) needs { buildmaster.Home, sql.Db, store.P
         if h.commit != commit { h.kind = kind_at(r.full_name, commit)?; h.commit = commit.clone(); h.seen_at = buildmaster.now() }
         h.private = r.private
         // First the builds: after a stop in between, the next look asks again, and finds them.
-        if !h.kind.is_empty() { want(h, .Build)?; if w.tests { want(h, .Test)? } }
+        if !h.kind.is_empty() {
+            want(h, .Build, [])?
+            if w.tests { want(h, .Test, [])? }
+            for p in w.also { want(h, .Build, [p.clone()])? }
+        }
         buildmaster.saved<Head>(h)?
     }
 }

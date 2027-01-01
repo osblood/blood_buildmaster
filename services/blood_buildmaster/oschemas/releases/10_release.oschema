@@ -6,6 +6,7 @@ Watched = {
   name:       str @nonblank @index @unique  # an account of the Forge, or one owner/name
   branches:   [str]                         # []=development, integration and main
   tests:      bool = true                   # run its tests too
+  also:       [str]                         # build for these too, without tests: macos-arm64
   enabled:    bool = true
   looked_at?: otime
   problem?:   str                           # why the last look failed

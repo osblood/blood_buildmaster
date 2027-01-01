@@ -47,11 +47,12 @@ In the app: **Repositories**, then **What is watched**. Or:
 hbuildmaster watch                          # what is watched, and what went wrong at the last look
 hbuildmaster watch blood_code               # all repositories of an account
 hbuildmaster watch lhumina_code/hero_proxy --branch main --no-tests
+hbuildmaster watch blood_code --also macos-arm64      # programs for a Mac too; - for no more
 hbuildmaster unwatch lhumina_code/hero_proxy
 hbuildmaster branches                       # of each branch: its newest commit, its build and its tests
 ```
 
-The Forge is asked every minute. It needs no webhook, so this works on a machine that the Forge cannot reach. A commit that comes while an older one of the same branch still waits takes its place. **Watch only what you trust: a build runs the code of the repository.**
+The Forge is asked every minute. It needs no webhook, so this works on a machine that the Forge cannot reach. A commit that comes while an older one of the same branch still waits takes its place. For a Mac there has to be a `blood_builder` on a Mac on the list; until then such builds wait. **Watch only what you trust: a build runs the code of the repository.**
 
 A change in `blood_lib` builds `blood_lib`. It does not build the programs that use it: those take it with their own next commit, or with `tag-build`.
 

@@ -18,7 +18,7 @@ Build = {
   kind:        BuildKind @index
   level:       BuildLevel @index
   path:        str                   # book: its folder in the repo; ""=not a book
-  platforms:   [str]                 # rust; []=that of the builder
+  platforms:   [str]                 # []=that of the builder, for Blood linux-x86_64
   state:       BuildState @index
   builder:     str @index            # local, or Builder.name; ""=none yet
   builder_job: str                   # its job there

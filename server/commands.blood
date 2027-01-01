@@ -4,7 +4,7 @@ namespace buildmaster
 /// `--name value` and `--name`, taken out of the words.
 pub struct Asked { pub words: Vec<str>, pub options: Map<str, str> }
 
-priv const WITH_VALUE: [str; 6] = ["--kind", "--path", "--platform", "--image", "--tag", "--branch"]
+priv const WITH_VALUE: [str; 7] = ["--also", "--kind", "--path", "--platform", "--image", "--tag", "--branch"]
 priv const ALONE: [str; 5] = ["--no-tests", "--test", "--force", "--wait", "--dry-run"]
 
 /// `.None`: an option that nobody knows, or one without its value.
@@ -27,7 +27,7 @@ priv fn line_of(b: buildmaster.build.Build) -> str {
     let what = "${b.repo}${if b.path.is_empty() { "" } else { "/${b.path}" }} ${b.git_ref}"
     let commit = if b.commit.len() == 40 { b.commit[0..8].clone() } else { "-" }
     let more = b.error ?? (b.waits_for ?? "")
-    "${b.sid ?? ""}  ${store.word(b.state)}  ${store.word(b.kind)} ${store.word(b.level)}  $what  $commit  ${b.builder}${if more.is_empty() { "" } else { "  ($more)" }}"
+    "${b.sid ?? ""}  ${store.word(b.state)}  ${store.word(b.kind)} ${store.word(b.level)}${if b.platforms.is_empty() { "" } else { " for ${std.text.join(b.platforms, ",")}" }}  $what  $commit  ${b.builder}${if more.is_empty() { "" } else { "  ($more)" }}"
 }
 
 /// The log from `at` on, as it comes, until the build ends. True: it is done.
@@ -229,12 +229,13 @@ priv fn more(a: Asked) -> Option<u8>
                 for x in buildmaster.releases.ReleasesRows.watched_list_full()? { if x.name == w[1] { row = x.clone() } }
                 row.enabled = true
                 row.looked_at = .None
+                if a.options.lookup("--also") is .Some(p) { row.also = if p == "-" { [] } else { p.split(",") } }
                 row.tests = !a.options.contains("--no-tests")
                 row.branches = if a.options.lookup("--branch") is .Some(b) { [b.clone()] } else { [] }
                 let _ = buildmaster.releases.ReleasesRows.watched_set(row)?
             }
             for x in buildmaster.releases.ReleasesRows.watched_list_full()? {
-                let what = "${if x.branches.is_empty() { "all three branches" } else { std.text.join(x.branches, ", ") }}${if x.tests { ", with tests" } else { "" }}${if x.enabled { "" } else { ", switched off" }}"
+                let what = "${if x.branches.is_empty() { "all three branches" } else { std.text.join(x.branches, ", ") }}${if x.tests { ", with tests" } else { "" }}${if x.also.is_empty() { "" } else { ", also for ${std.text.join(x.also, ", ")}" }}${if x.enabled { "" } else { ", switched off" }}"
                 command_line.say("${x.name}  $what${if x.problem is .Some(p) { "  ($p)" } else { "" }}")
             }
         },

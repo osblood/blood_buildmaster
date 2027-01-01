@@ -56,11 +56,14 @@ pub fn platform_of(name: str) -> Option<builder.Platform> {
     }
 }
 
+/// What Blood programs are made for. Each needs a builder of that system.
+pub const BLOOD_PLATFORMS: [str; 2] = ["linux-x86_64", "macos-arm64"]
+
 /// What the builder is asked to make.
 pub fn order_of(b: buildmaster.build.Build) -> builder.BuildRepoReq {
     let platforms: Vec<builder.Platform> = []
     for n in b.platforms { if platform_of(n) is .Some(p) { platforms.push(p) } }
-    if b.kind == .Blood { platforms.push(.LinuxX8664) }
+    if b.kind == .Blood && platforms.is_empty() { platforms.push(.LinuxX8664) }
     builder.BuildRepoReq {
         git_url: "https://forge.ourworld.tf/${b.repo}.git",
         git_ref: if b.commit.is_empty() { b.git_ref.clone() } else { b.commit.clone() },
@@ -80,7 +83,8 @@ pub fn is_commit(s: str) -> bool { s.len() == 40 && std.enc.is_lower_hex(s) }
 pub fn fits(b: buildmaster.build.Build, s: builder.SystemStatus) -> Result<u32, str> {
     for p in b.platforms { if !s.platforms.contains(p) { return .Err("does not build $p") } }
     // Blood is built in a container there, of Linux on x86_64.
-    if b.kind == .Blood && (!s.platforms.contains("linux-x86_64") || s.can_containers != .Some(true)) { return .Err("does not build Blood") }
+    let on_linux = b.platforms.is_empty() || b.platforms.contains("linux-x86_64")
+    if b.kind == .Blood && on_linux && (!s.platforms.contains("linux-x86_64") || s.can_containers != .Some(true)) { return .Err("does not build Blood") }
     if s.update_pending is .Some(_) { return .Err("waits for its own update") }
     if s.above_high_watermark { return .Err("has no room on its disk") }
     // A builder short of memory has free places and still lets builds wait: what waits there takes a place too, or all go to that one.
@@ -343,6 +347,14 @@ test "a builder gets a build that it can make, when it has room" {
     assert fits(c, s) is .Err(_)
     s.can_containers = .Some(true)
     assert fits(c, s) == .Ok(2) && order_of(c).cargo.platforms.len() == 1
+    // A Mac has no containers, and makes programs for itself only.
+    c.platforms = ["macos-arm64"]
+    assert fits(c, s) is .Err(_)
+    s.platforms = ["macos-arm64"]
+    s.can_containers = .Some(false)
+    assert fits(c, s) == .Ok(2) && order_of(c).cargo.platforms.len() == 1
+    c.platforms = []
+    assert fits(c, s) is .Err(_)
 }
 
 test "a build that was broken off waits again, for the same commit" {

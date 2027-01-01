@@ -20,6 +20,7 @@ priv const OWN: str = "
         --image NAME (ubuntu:24.04)
   watch [NAME]         what is built by itself at each new commit; with NAME also that: an account of the
         Forge, or owner/name.  --no-tests (only build)   --branch NAME (only that one)
+        --also macos-arm64 (build for that too; - for no more)
   unwatch NAME         no more
   branches [REPO]      the newest commit of each branch, and how its builds went
   programs [BRANCH]    the programs to download, and where
