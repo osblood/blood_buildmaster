@@ -145,9 +145,14 @@ priv struct Memory { priv changed: Map<str, str>, priv all_at: Map<str, i64> }
 priv fn look(w: Watched, mut m: Memory) needs { buildmaster.Home, sql.Db, store.Place, std.sys.Clock, std.sys.Process } fails { rpcbin.Fault } {
     let t = buildmaster.now()
     let all = t.secs - (m.all_at.lookup(w.name) ?? 0) >= ALL_EVERY_S
+    let own = [x.name.clone() for x in store.all<Watched>()? if x.enabled && x.name.contains("/")]
+    let known = store.all<Head>()?
+    let lost: Vec<Head> = []
     let bad: Vec<str> = []
     try {
-        for r in repos_of(w.name)? {
+        let there = repos_of(w.name)?
+        lost = [h.clone() for h in known if is_lost(h.repo, w.name, [r.full_name.clone() for r in there], own)]
+        for r in there {
             let key = "${w.name} ${r.full_name}"
             let mark = "${r.updated_at} ${r.private}"
             if r.archived || r.empty || (!all && m.changed.lookup(key) == .Some(mark.clone())) { continue }
@@ -157,11 +162,18 @@ priv fn look(w: Watched, mut m: Memory) needs { buildmaster.Home, sql.Db, store.
         }
         if all { let _ = m.all_at.insert(w.name.clone(), t.secs) }
     } catch { buildmaster.Stopped { text } => bad.push(text.clone()) }
+    for h in lost { let _ = gone_head(h)? }
     // The row as it is now: somebody may have changed it meanwhile.
     let .Some(x) = store.find<Watched>(w.sid ?? "")? else { return }
     x.looked_at = .Some(t)
     x.problem = if bad.is_empty() { .None } else { .Some(std.text.join(bad, "; ")) }
     buildmaster.saved<Watched>(x)?
+}
+
+/// A repository of this account that the Forge does not list any more: it has another name now, or is gone. Its builds stay.
+/// `own`: those that are watched by themselves, which say so when they cannot be read.
+priv fn is_lost(repo: str, account: str, there: Vec<str>, own: Vec<str>) -> bool {
+    !account.contains("/") && repo.split("/")[0] == account && !there.contains(repo) && !own.contains(repo)
 }
 
 /// Heads of what nobody watches any more.
@@ -191,3 +203,10 @@ test "the files at the top say what a repository is" {
 }
 
 test "an account or one repository can be watched" { assert is_watchable("blood_code") && is_watchable("a/b") && !is_watchable("a/b/c") && !is_watchable("") && !is_watchable("a b") }
+
+test "a repository with a new name is forgotten under the old one" {
+    let there: Vec<str> = ["a/new", "a/other"]
+    assert is_lost("a/old", "a", there, []) && !is_lost("a/new", "a", there, [])
+    // Of another account, watched by itself, or a look at one repository only.
+    assert !is_lost("b/old", "a", there, []) && !is_lost("a/old", "a", there, ["a/old"]) && !is_lost("a/old", "a/other", ["a/other"], ["a/other"])
+}
