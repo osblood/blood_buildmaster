@@ -96,7 +96,7 @@ priv fn is_blood(folder: str) -> bool needs { std.sys.Fs } { there("$folder/work
 pub fn builds_on(folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } fails { Stopped } {
     let out: Vec<str> = []
     for m in if is_blood(folder) { [] } else { tracked(folder, "Cargo.toml") } { let (_, slugs) = repinned(text_of("$folder/$m")?, ""); for s in slugs { if !out.contains(s) { out.push(s.clone()) } } }
-    if there("$folder/lib.mk") { out.push(LIB.clone()) }
+    if there("$folder/hlab.toml") || there("$folder/lib.mk") { out.push(LIB.clone()) }
     if there("$folder/workspace.blood") { for o in beside(text_of("$folder/workspace.blood")?, there("$folder/services")) { if !out.contains(o) { out.push(o.clone()) } } }
     out
 }

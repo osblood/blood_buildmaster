@@ -1,0 +1,17 @@
+# What is in this repo. hlab has the rules: `hlab make` lists what it can do here.
+# blood_buildmaster: it calls hero_builder and hero_system_sal, with clients made from their schemas.
+# The program is hbuildmaster (server/): the server and the command line. The service keeps the name blood_buildmaster.
+
+[[program]]
+name = "hbuildmaster"
+dir = "server"
+
+[[task]]
+name = "clients"
+line = "Make the api.blood of builder, sal and router again, from the checkouts beside this one"
+run = [["scripts/clients.py"]]
+
+[[task]]
+name = "image"
+line = "The image that builds run in, when they run in a container. Needs docker"
+run = [["scripts/image.sh"]]
